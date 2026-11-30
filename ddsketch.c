@@ -659,36 +659,6 @@ ddsketch_compute_quantiles_of(ddsketch_t *sketch,
 	return result;
 }
 
-/* comparator by index in ascending order (positive buckets) */
-static int
-bucket_comparator(const void *a, const void *b)
-{
-	bucket_t *ba = (bucket_t *) a;
-	bucket_t *bb = (bucket_t *) b;
-
-	if (ba->index < bb->index)
-		return -1;
-	else if (ba->index > bb->index)
-		return 1;
-
-	return 0;
-}
-
-/* comparator by index in descending order (negative buckets) */
-static int
-bucket_comparator_reverse(const void *a, const void *b)
-{
-	bucket_t *ba = (bucket_t *) a;
-	bucket_t *bb = (bucket_t *) b;
-
-	if (ba->index < bb->index)
-		return 1;
-	else if (ba->index > bb->index)
-		return -1;
-
-	return 0;
-}
-
 /*
  * Add the number of values to the bucket with the given index in either
  * the positive or negative part of the buckets array.
@@ -1218,7 +1188,14 @@ ddsketch_add_double_count(PG_FUNCTION_ARGS)
 	PG_RETURN_POINTER(state);
 }
 
-/* merge buckets into the aggregate state */
+/*
+ * Merge buckets into the aggregate state.
+ *
+ * The buckets have to be sorted the same way as the buckets in the state,
+ * i.e. by index - in ascending order for the positive part, and in descending
+ * order for the negative part. Which is how the buckets are stored in both
+ * the sketches and the aggregate states.
+ */
 static void
 ddsketch_merge_buckets(ddsketch_aggstate_t *state,
 					   bool positive, bucket_t *buckets, int nbuckets)
@@ -1227,64 +1204,73 @@ ddsketch_merge_buckets(ddsketch_aggstate_t *state,
 				j;
 	int			n;
 	bucket_t   *b;
+	bucket_t   *old;
+	int			nold;
 	int32		nbuckets_old;
 
 	if (nbuckets == 0)
 		return;
 
-	/*
-	 * We simply copy buckets from both sources into a single array, sort
-	 * it and then combine buckets with the same index. Then we copy the
-	 * buckets back into the state (might require enlarging).
-	 */
+	/* the part of the state to merge the buckets into */
 	if (positive)
 	{
-		n = STATE_BUCKETS_POSITIVE_COUNT(state) + nbuckets;
-		b = (bucket_t *) palloc(BUCKETS_BYTES(n));
-
-		/* copy the new buckets */
-		memcpy(b, buckets, BUCKETS_BYTES(nbuckets));
-
-		/* copy the existing positive buckets */
-		memcpy(b + nbuckets, STATE_BUCKETS_POSITIVE(state),
-			   STATE_BUCKETS_POSITIVE_BYTES(state));
-
-		/* sort the combined array */
-		pg_qsort(b, n, sizeof(bucket_t), bucket_comparator);
+		old = STATE_BUCKETS_POSITIVE(state);
+		nold = STATE_BUCKETS_POSITIVE_COUNT(state);
 	}
 	else
 	{
-		n = STATE_BUCKETS_NEGATIVE_COUNT(state) + nbuckets;
-		b = (bucket_t *) palloc(BUCKETS_BYTES(n));
-
-		/* copy the new buckets */
-		memcpy(b, buckets, BUCKETS_BYTES(nbuckets));
-
-		/* copy the existing negative buckets */
-		memcpy(b + nbuckets, STATE_BUCKETS_NEGATIVE(state),
-			   STATE_BUCKETS_NEGATIVE_BYTES(state));
-
-		/* sort the combined array (in reverse, as it's negative) */
-		pg_qsort(b, n, sizeof(bucket_t), bucket_comparator_reverse);
+		old = STATE_BUCKETS_NEGATIVE(state);
+		nold = STATE_BUCKETS_NEGATIVE_COUNT(state);
 	}
 
-	/* walk through the sorted array and combine buckets with equal index */
+	/*
+	 * Both arrays are sorted, so merge them into a new array in a single
+	 * pass, combining the buckets with the same index. Then copy the result
+	 * back into the state (which might require enlarging it).
+	 *
+	 * The new array is zeroed, so that the padding of the buckets is always
+	 * initialized, no matter how the compiler copies the structs.
+	 */
+	b = (bucket_t *) palloc0(BUCKETS_BYTES(nold + nbuckets));
+
+	i = 0;
 	j = 0;
-	for (i = 1; i < n; i++)
-	{
-		/* not the same as preceding bucket, so a new one */
-		if (b[i].index != b[i-1].index)
-		{
-			b[++j] = b[i];
-			continue;
-		}
+	n = 0;
 
-		/* just add it to the "current" bucket  */
-		b[j].count += b[i].count;
+	while ((i < nold) && (j < nbuckets))
+	{
+		if (old[i].index == buckets[j].index)
+		{
+			/* the same bucket in both arrays, so add the counts */
+			b[n] = old[i++];
+			b[n].count += buckets[j++].count;
+		}
+		else if ((old[i].index < buckets[j].index) == positive)
+		{
+			/*
+			 * The existing bucket goes first - it has a lower index in the
+			 * positive part, or a higher index in the negative part.
+			 */
+			b[n] = old[i++];
+		}
+		else
+			b[n] = buckets[j++];
+
+		n++;
 	}
 
-	/* number of combined buckets (index of last bucket plus one) */
-	n = (j+1);
+	/* copy the rest (at most one of the arrays has buckets left) */
+	if (i < nold)
+	{
+		memcpy(&b[n], &old[i], BUCKETS_BYTES(nold - i));
+		n += (nold - i);
+	}
+
+	if (j < nbuckets)
+	{
+		memcpy(&b[n], &buckets[j], BUCKETS_BYTES(nbuckets - j));
+		n += (nbuckets - j);
+	}
 
 	/* how many total buckets we'll need in the aggstate */
 	if (positive)

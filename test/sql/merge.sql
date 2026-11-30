@@ -206,6 +206,49 @@ DROP TABLE merge_grow;
 DROP TABLE merge_grow_values;
 
 --
+-- merging sketches with interleaved buckets
+--
+
+-- The buckets of the merged sketches don't have to form separate ranges (as
+-- in the tests above). Build four sketches with every fourth bucket (so that
+-- the buckets of each sketch fall between the buckets of the other ones) in
+-- both the negative and positive part, and add a couple of buckets to all of
+-- them. The result has to match a sketch built directly from all the values,
+-- no matter in which order the sketches get merged.
+
+CREATE TABLE merge_interleaved_values (id int, v double precision);
+
+INSERT INTO merge_interleaved_values
+SELECT i % 4, sign * power(2, i)
+  FROM generate_series(1, 60) s(i), (VALUES (1), (-1)) x(sign);
+
+INSERT INTO merge_interleaved_values
+SELECT id, sign * power(2, i)
+  FROM generate_series(0, 3) r(id), generate_series(7, 60, 7) s(i), (VALUES (1), (-1)) x(sign);
+
+INSERT INTO merge_interleaved_values VALUES (2, 0.0);
+
+CREATE TABLE merge_interleaved (id int, s ddsketch);
+
+INSERT INTO merge_interleaved
+SELECT id, ddsketch(v, 0.05, 1024) FROM merge_interleaved_values GROUP BY id;
+
+SELECT id, i.count, i.zero_count, i.negative_buckets, i.positive_buckets
+  FROM merge_interleaved, ddsketch_info(s) i ORDER BY id;
+
+SELECT i.count, i.zero_count, i.negative_buckets, i.positive_buckets,
+       (SELECT ddsketch(s ORDER BY id) FROM merge_interleaved)::text = m.s::text AS match_agg,
+       (SELECT ddsketch(s ORDER BY id DESC) FROM merge_interleaved)::text = m.s::text AS match_agg_desc,
+       (SELECT ddsketch_union(ddsketch_union(a.s, c.s), ddsketch_union(d.s, b.s))
+          FROM merge_interleaved a, merge_interleaved b, merge_interleaved c, merge_interleaved d
+         WHERE a.id = 0 AND b.id = 1 AND c.id = 2 AND d.id = 3)::text = m.s::text AS match_union
+  FROM (SELECT ddsketch(v, 0.05, 1024) AS s FROM merge_interleaved_values) m,
+       ddsketch_info(m.s) i;
+
+DROP TABLE merge_interleaved;
+DROP TABLE merge_interleaved_values;
+
+--
 -- merging sketches with different alpha values
 --
 
