@@ -698,55 +698,76 @@ bucket_comparator_reverse(const void *a, const void *b)
  * counter and we're done.
  *
  * If the bucket does not exist, we make sure there's enough space for a
- * new bucket (we may enlarge the array) and append it at the end of the
- * appropriate part (negative or positive buckets). And then we sort the
- * buckets, so that it's sorted again.
+ * new bucket (we may enlarge the array), and insert it at the place where
+ * the binary search ended, so that the buckets stay sorted. That requires
+ * moving all the following buckets (including the whole positive part, when
+ * adding a negative bucket) by one.
  *
- * XXX It may seem sorting the whole negative/positive array is expensive,
- * but we expect doing that only very rarely - we should create all the
- * necessary buckets fairly quickly, and then sorting should not be needed.
+ * Moving the buckets is O(n), but it's a single memmove, which is cheap even
+ * with thousands of buckets. Certainly much cheaper than appending the new
+ * bucket and sorting the array again, which makes adding buckets extremely
+ * slow for sketches with many buckets.
  */
 static void
 ddsketch_store_add(ddsketch_aggstate_t *state, bool positive, int index, int64 count)
 {
-	bucket_t   *bucket;
+	bucket_t   *buckets;
+	int			nbuckets;
+	int			lo,
+				hi;
+	int			pos;
 
 	/*
 	 * See if we already have a bucket with the calculated index. We search
 	 * either in the negative or positive part of the array.
 	 */
-	if (positive)	/* positive part */
+	if (positive)
 	{
-		bucket_t	key;
-
-		key.index = index;
-		bucket = bsearch(&key,
-						 STATE_BUCKETS_POSITIVE(state),
-						 STATE_BUCKETS_POSITIVE_COUNT(state),
-						 sizeof(bucket_t), bucket_comparator);
+		buckets = STATE_BUCKETS_POSITIVE(state);
+		nbuckets = STATE_BUCKETS_POSITIVE_COUNT(state);
 	}
-	else	/* negative part */
+	else
 	{
-		bucket_t	key;
+		buckets = STATE_BUCKETS_NEGATIVE(state);
+		nbuckets = STATE_BUCKETS_NEGATIVE_COUNT(state);
+	}
 
-		key.index = index;
-		bucket = bsearch(&key,
-						 STATE_BUCKETS_NEGATIVE(state),
-						 STATE_BUCKETS_NEGATIVE_COUNT(state),
-						 sizeof(bucket_t), bucket_comparator_reverse);
+	/*
+	 * Binary search for the first bucket that does not sort before the index
+	 * we're looking for. That's either the matching bucket, or the place for
+	 * the new one. The positive buckets are sorted by index in ascending
+	 * order, the negative ones in descending order.
+	 */
+	lo = 0;
+	hi = nbuckets;
+
+	while (lo < hi)
+	{
+		int		mid = lo + (hi - lo) / 2;
+		bool	before;
+
+		if (positive)
+			before = (buckets[mid].index < index);
+		else
+			before = (buckets[mid].index > index);
+
+		if (before)
+			lo = mid + 1;
+		else
+			hi = mid;
 	}
 
 	/* If we found a matching bucket, we're done. */
-	if (bucket)
+	if ((lo < nbuckets) && (buckets[lo].index == index))
 	{
-		bucket->count += count;
+		buckets[lo].count += count;
 		return;
 	}
 
 	/*
 	 * Bucket does not exist yet. so we need to add it. If we already have
-	 * enough space pre-allocated, we just add it and then sort the buckets.
-	 * Otherwise allocate more space, using the usual doubling approach.
+	 * enough space pre-allocated, we just insert it. Otherwise allocate more
+	 * space first, using the usual doubling approach.
 	 *
 	 * XXX If we reach the maximum number of buckets, we error-out. We could
 	 * also combine some of the buckets, in the less interesting part of the
@@ -779,53 +800,31 @@ ddsketch_store_add(ddsketch_aggstate_t *state, bool positive, int index, int64 c
 	}
 
 	/* at this point there has to be space for at least one more bucket */
+	Assert(state->nbuckets < state->nbuckets_allocated);
 	Assert(state->nbuckets <= state->maxbuckets);
 
 	/*
-	 * At this point we know there's space for a new bucket at the end of
-	 * the buckets array. For the positive part we can simply append the
-	 * bucket at the end, while for the negative part we have to move the
-	 * positive array by one bucket.
-	 *
-	 * XXX We could also move everything and add it at the beginning, in a
-	 * symmetric way to the positive part.
+	 * Position of the new bucket in the whole array (the negative buckets
+	 * are stored first). The array might have been reallocated, so don't
+	 * use the pointer to the part we searched in.
 	 */
+	pos = lo;
 	if (positive)
-	{
-		bucket_t   *buckets = STATE_BUCKETS_POSITIVE(state);
+		pos += STATE_BUCKETS_NEGATIVE_COUNT(state);
 
-		/* add a new bucket at the end of the positive part */
-		buckets[STATE_BUCKETS_POSITIVE_COUNT(state)].index = index;
-		buckets[STATE_BUCKETS_POSITIVE_COUNT(state)].count = count;
+	buckets = STATE_BUCKETS(state);
 
-		STATE_BUCKETS_USED(state)++;
+	/* make space for the new bucket by moving all the following ones */
+	memmove(&buckets[pos + 1], &buckets[pos],
+			BUCKETS_BYTES(STATE_BUCKETS_USED(state) - pos));
 
-		/* sort the positive buckets by index (ascending) */
-		pg_qsort(STATE_BUCKETS_POSITIVE(state),
-				 STATE_BUCKETS_POSITIVE_COUNT(state),
-				 sizeof(bucket_t), bucket_comparator);
-	}
-	else
-	{
-		bucket_t   *buckets = STATE_BUCKETS_NEGATIVE(state);
+	buckets[pos].index = index;
+	buckets[pos].count = count;
 
-		/* move the positive buckets to make space for a negative bucket */
-		memmove(STATE_BUCKETS_POSITIVE(state) + 1,
-				STATE_BUCKETS_POSITIVE(state),
-				STATE_BUCKETS_POSITIVE_BYTES(state));
+	STATE_BUCKETS_USED(state)++;
 
-		/* add a new bucket at the end of the negative part */
-		buckets[STATE_BUCKETS_NEGATIVE_COUNT(state)].index = index;
-		buckets[STATE_BUCKETS_NEGATIVE_COUNT(state)].count = count;
-
-		STATE_BUCKETS_USED(state)++;
+	if (!positive)
 		STATE_BUCKETS_NEGATIVE_COUNT(state)++;
-
-		/* sort the negative buckets by index in reverse */
-		pg_qsort(STATE_BUCKETS_NEGATIVE(state),
-				 STATE_BUCKETS_NEGATIVE_COUNT(state),
-				 sizeof(bucket_t), bucket_comparator_reverse);
-	}
 }
 
 /*
