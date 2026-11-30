@@ -1042,13 +1042,25 @@ check_trim_values(double low, double high)
 						low, high)));
 }
 
+/*
+ * Determine the range of valid bucket indexes for a sketch with the given
+ * alpha, i.e. the indexes of the smallest and largest indexable values.
+ *
+ * The range depends only on the alpha, so it's enough to calculate it once
+ * for a sketch, not for each bucket (it requires a couple of logarithms).
+ */
 static void
-check_bucket_index(double alpha, int index)
+bucket_index_range(double alpha, int *min_index, int *max_index)
 {
 	double	gamma = (1 + alpha) / (1 - alpha);
-	int		min_index = ddsketch_map_index2(alpha, DBL_MIN * gamma);
-	int		max_index = ddsketch_map_index2(alpha, DBL_MAX / gamma);
 
+	*min_index = ddsketch_map_index2(alpha, DBL_MIN * gamma);
+	*max_index = ddsketch_map_index2(alpha, DBL_MAX / gamma);
+}
+
+static void
+check_bucket_index(int index, int min_index, int max_index)
+{
 	if (index < min_index || index > max_index)
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
@@ -2216,6 +2228,8 @@ ddsketch_in(PG_FUNCTION_ARGS)
 	int			maxbuckets;
 	int			nbuckets;
 	int			nbuckets_negative;
+	int			min_index;
+	int			max_index;
 	char	   *ptr;
 
 	slen = strlen(str);
@@ -2299,6 +2313,9 @@ ddsketch_in(PG_FUNCTION_ARGS)
 	sketch = ddsketch_allocate(flags, count, alpha, zero_count,
 							   maxbuckets, nbuckets, nbuckets_negative);
 
+	/* range of valid bucket indexes (the same for all buckets) */
+	bucket_index_range(alpha, &min_index, &max_index);
+
 	count = zero_count;
 
 	nbuckets = 0;
@@ -2315,7 +2332,7 @@ ddsketch_in(PG_FUNCTION_ARGS)
 		bucket_count = parse_int64(&ptr, "bucket count");
 		parse_str(&ptr, ")", false);
 
-		check_bucket_index(alpha, index);
+		check_bucket_index(index, min_index, max_index);
 
 		/* we've parsed a bucket, but we have too many already */
 		if (nbuckets >= sketch->nbuckets)
@@ -2448,6 +2465,8 @@ ddsketch_recv(PG_FUNCTION_ARGS)
 	int32		maxbuckets;
 	int32		nbuckets;
 	int32		nbuckets_negative;
+	int			min_index;
+	int			max_index;
 	double		alpha;
 
 	flags = pq_getmsgint(buf, sizeof(int32));
@@ -2518,6 +2537,9 @@ ddsketch_recv(PG_FUNCTION_ARGS)
 	sketch = ddsketch_allocate(flags, count, alpha, zero_count,
 							   maxbuckets, nbuckets, nbuckets_negative);
 
+	/* range of valid bucket indexes (the same for all buckets) */
+	bucket_index_range(alpha, &min_index, &max_index);
+
 	total_count = zero_count;
 	for (i = 0; i < sketch->nbuckets; i++)
 	{
@@ -2531,7 +2553,7 @@ ddsketch_recv(PG_FUNCTION_ARGS)
 		sketch->buckets[i].index = pq_getmsgint(buf, sizeof(int32));
 		sketch->buckets[i].count = pq_getmsgint64(buf);
 
-		check_bucket_index(alpha, sketch->buckets[i].index);
+		check_bucket_index(sketch->buckets[i].index, min_index, max_index);
 
 		/*
 		 * track the total count so that we can check later
