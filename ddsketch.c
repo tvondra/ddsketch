@@ -2767,7 +2767,17 @@ static double
 ddsketch_map_upper_bound(double alpha, int index)
 {
 	/* lower bound of the next bucket */
-	return ddsketch_map_lower_bound(alpha, index + 1);
+	double	bound = ddsketch_map_lower_bound(alpha, index + 1);
+
+	/*
+	 * The upper bound of the last bucket may not fit into a double. The
+	 * largest indexable value is DBL_MAX / gamma, so that the upper bound of
+	 * its bucket is DBL_MAX at most. But if the value is (almost exactly)
+	 * the lower bound of a bucket, a rounding error in the logarithm may map
+	 * it to the next bucket. There are no values above DBL_MAX, so that's
+	 * the upper bound we report in that case.
+	 */
+	return Min(bound, DBL_MAX);
 }
 
 static int
@@ -2789,7 +2799,21 @@ ddsketch_map_index2(double alpha, double value)
 static double
 ddsketch_map_value(int offset, double multiplier, double gamma, double index)
 {
-	return ddsketch_pow_gamma(multiplier, index - offset) * (2.0 / (1 + gamma));
+	double	value;
+
+	/* upper bound of the bucket (gamma^index), scaled to the middle */
+	value = ddsketch_pow_gamma(multiplier, index - offset) * (2.0 / (1 + gamma));
+
+	/*
+	 * The upper bound of the last bucket may not fit into a double (see
+	 * ddsketch_map_upper_bound), but the value is smaller and always fits.
+	 * So if the calculation overflows, do it again with the upper bound
+	 * halved (by subtracting 1.0 from the exponent).
+	 */
+	if (unlikely(isinf(value)))
+		value = pow(2.0, ((index - offset) / multiplier) - 1.0) * (4.0 / (1 + gamma));
+
+	return value;
 }
 
 Datum

@@ -95,3 +95,31 @@ SELECT ddsketch_percentile(ddsketch(v, c, 0.05, 16), 0.0) < 0 AS min_is_negative
        ddsketch_percentile(ddsketch(v, c, 0.05, 16), 1.0) = 0 AS max_is_zero
   FROM (VALUES (-5.0, 4611686018427387904::bigint),
                ( 0.0, 4611686018427387903::bigint)) t(v, c);
+
+-- The largest indexable value may get mapped to a bucket with an upper bound
+-- that does not fit into a double. It's a matter of rounding errors, and it
+-- happens only if gamma is (almost exactly) the N-th root of the largest
+-- double for some N, so try alpha values calculated from such gammas. Which
+-- of them are affected depends on the platform, but the estimates have to be
+-- finite (and within the usual error) for all of them.
+WITH sketches AS (
+    SELECT alpha, max_indexable,
+           ddsketch_add(NULL::ddsketch, max_indexable, alpha, 16) AS p,
+           ddsketch_add(NULL::ddsketch, -max_indexable, alpha, 16) AS n
+      FROM (SELECT (g - 1) / (g + 1) AS alpha
+              FROM (SELECT exp(ln(1.7976931348623157e308::float8) / i) AS g
+                      FROM generate_series(3540, 4000) s(i)) q) c,
+           LATERAL ddsketch_info(alpha) i
+)
+SELECT count(*) FILTER (WHERE NOT (ddsketch_percentile(p, 0.5)
+                                   BETWEEN max_indexable * (1 - 1.001 * alpha)
+                                       AND max_indexable * (1 + 1.001 * alpha))) AS invalid_percentiles,
+       count(*) FILTER (WHERE NOT (ddsketch_avg(p)
+                                   BETWEEN max_indexable * (1 - 1.2 * alpha)
+                                       AND max_indexable * (1 + 1.2 * alpha))) AS invalid_averages,
+       count(*) FILTER (WHERE NOT ((SELECT bucket_upper FROM ddsketch_buckets(p))
+                                   BETWEEN max_indexable * (1 - 1e-9)
+                                       AND 1.7976931348623157e308)) AS invalid_bounds,
+       count(*) FILTER (WHERE ddsketch_percentile(n, 0.5) <> -ddsketch_percentile(p, 0.5)
+                           OR ddsketch_avg(n) <> -ddsketch_avg(p)) AS invalid_negatives
+  FROM sketches;
