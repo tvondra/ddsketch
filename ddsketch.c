@@ -3155,30 +3155,62 @@ ddsketch_count_fraction(int64 count, double fraction, bool round_up)
 
 /*
  * Calculate trimmed aggregates from buckets.
+ *
+ * Returns the number of values in the requested range, along with their sum
+ * and average. If there are no such values the count is 0, and the sum and
+ * average are meaningless.
+ *
+ * The obvious way to calculate the average is to divide the sum by the count.
+ * But the sum may overflow even when the average is perfectly representable -
+ * the average of values close to 1e308 is close to 1e308, but the sum of two
+ * such values is infinity. And with large values of both signs the sum may
+ * even turn into NaN (once it overflows in both directions).
+ *
+ * The average is always within the range of the values, so it can't overflow.
+ * We just have to calculate it in a way that does not overflow either, i.e.
+ * as an average of the buckets weighted by the fraction of values in each of
+ * them (which is what tdigest does too). The weights add up to 1.0.
+ *
+ * The sum is accumulated the simple way, and if that overflows, it gets
+ * recalculated from the average. Which gives the correct result if the sum
+ * fits into a double, and infinity otherwise (never NaN). It's up to the
+ * caller to deal with the infinity.
  */
 static void
 ddsketch_trimmed_agg(bucket_t *buckets, int nbuckets, int nbuckets_negative,
 					double alpha, int64 count, int64 zero_count,
 					double low, double high,
-					double *sump, int64 *countp)
+					double *sump, double *avgp, int64 *countp)
 {
 	int		i;
 	double	sum = 0;
+	double	avg = 0;
 	int64	count_done = 0,
 			count_low,
-			count_high;
+			count_high,
+			count_total;
+
+	*sump = 0.0;
+	*avgp = 0.0;
+	*countp = 0;
 
 	/* Equal bounds are empty even when their scaled rank is fractional. */
 	if (low == high)
-	{
-		*sump = 0.0;
-		*countp = 0;
 		return;
-	}
 
 	/* translate the percentiles to counts */
 	count_low = ddsketch_count_fraction(count, low, false);
 	count_high = ddsketch_count_fraction(count, high, true);
+
+	/*
+	 * Bounds that are not equal may still get rounded to the same count (if
+	 * the count is too high to tell them apart), which is an empty range.
+	 */
+	if (count_low >= count_high)
+		return;
+
+	/* number of values in the range, used to weight the buckets */
+	count_total = (count_high - count_low);
 
 	/*
 	 * Walk the store in ascending value order. Zeros are represented by
@@ -3264,6 +3296,7 @@ ddsketch_trimmed_agg(bucket_t *buckets, int nbuckets, int nbuckets_negative,
 			double	range = (bucket_to - bucket_from);
 			double	start = bucket_from;
 			double	end = bucket_to;
+			double	middle;
 
 			/*
 			 * Assume the values in the bucket are distributed uniformly, so
@@ -3281,12 +3314,18 @@ ddsketch_trimmed_agg(bucket_t *buckets, int nbuckets, int nbuckets_negative,
 				end = bucket_from + range * ((double) (count_skip + count_add) / bucket_count);
 
 			/*
-			 * Increment the sum / count. The middle of the part is the average
-			 * of the values in it. The boundaries are halved before adding
-			 * them, because the sum might overflow (for values in the top half
-			 * of the double range).
+			 * The middle of the part is the average of the values in it. The
+			 * boundaries are halved before adding them, because the sum
+			 * might overflow (for values in the top half of the double range).
 			 */
-			sum += ((start / 2.0) + (end / 2.0)) * count_add;
+			middle = (start / 2.0) + (end / 2.0);
+
+			/*
+			 * Increment the sum, average and count. The sum may overflow, the
+			 * average can't (see the comment at the beginning).
+			 */
+			sum += middle * count_add;
+			avg += middle * ((double) count_add / count_total);
 			count += count_add;
 		}
 
@@ -3298,7 +3337,19 @@ ddsketch_trimmed_agg(bucket_t *buckets, int nbuckets, int nbuckets_negative,
 			break;
 	}
 
+	/* we should have found all the values in the range */
+	Assert(count == count_total);
+
+	/*
+	 * The sum may overflow while adding the buckets even if the result fits
+	 * into a double (with large values of both signs, that mostly cancel
+	 * out). The average can't overflow, so recalculate the sum from that.
+	 */
+	if (!isfinite(sum))
+		sum = avg * (double) count;
+
 	*sump = sum;
+	*avgp = avg;
 	*countp = count;
 }
 
@@ -3313,6 +3364,7 @@ ddsketch_sketch_sum(PG_FUNCTION_ARGS)
 	double		high = PG_GETARG_FLOAT8(2);
 
 	double		sum;
+	double		avg;
 	int64		count;
 
 	AssertCheckDDSketch(sketch);
@@ -3321,14 +3373,24 @@ ddsketch_sketch_sum(PG_FUNCTION_ARGS)
 
 	ddsketch_trimmed_agg(sketch->buckets, sketch->nbuckets, sketch->nbuckets_negative,
 						 sketch->alpha, sketch->count, sketch->zero_count,
-						 low, high, &sum, &count);
+						 low, high, &sum, &avg, &count);
 
 	PG_FREE_IF_COPY(sketch, 0);
 
-	if (count > 0)
-		PG_RETURN_FLOAT8(sum);
+	if (count == 0)
+		PG_RETURN_NULL();
 
-	PG_RETURN_NULL();
+	/*
+	 * The sum of the values may not fit into a double. Complain about that
+	 * just like the regular float8 arithmetic does, instead of silently
+	 * returning infinity.
+	 */
+	if (isinf(sum))
+		ereport(ERROR,
+				(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+				 errmsg("value out of range: overflow")));
+
+	PG_RETURN_FLOAT8(sum);
 }
 
 /*
@@ -3342,6 +3404,7 @@ ddsketch_sketch_avg(PG_FUNCTION_ARGS)
 	double		high = PG_GETARG_FLOAT8(2);
 
 	double		sum;
+	double		avg;
 	int64		count;
 
 	AssertCheckDDSketch(sketch);
@@ -3350,12 +3413,13 @@ ddsketch_sketch_avg(PG_FUNCTION_ARGS)
 
 	ddsketch_trimmed_agg(sketch->buckets, sketch->nbuckets, sketch->nbuckets_negative,
 						 sketch->alpha, sketch->count, sketch->zero_count,
-						 low, high, &sum, &count);
+						 low, high, &sum, &avg, &count);
 
 	PG_FREE_IF_COPY(sketch, 0);
 
-	if (count > 0)
-		PG_RETURN_FLOAT8(sum / count);
+	if (count == 0)
+		PG_RETURN_NULL();
 
-	PG_RETURN_NULL();
+	/* not calculated from the sum, which may overflow (unlike the average) */
+	PG_RETURN_FLOAT8(avg);
 }

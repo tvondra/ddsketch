@@ -277,6 +277,10 @@ Equal bounds select no observations, so both functions return `NULL`.
 For a nonempty interval, the lower rank is rounded down and the upper
 rank is rounded up to whole observations.
 
+If the sum of the selected values does not fit into `double precision`,
+`ddsketch_sum` fails with an error (just like the built-in `sum`). This
+does not affect `ddsketch_avg`, the average always fits.
+
 
 ## Installation
 

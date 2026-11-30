@@ -207,3 +207,20 @@ SELECT ddsketch_sum(s) BETWEEN 9.5e307 AND 1.06e308 AS sum_matches,
 SELECT ddsketch_sum(s, 0.999999, 1.0) BETWEEN 9.0e305 AND 1.11e306 AS sum_matches,
        ddsketch_avg(s, 0.999999, 1.0) BETWEEN 9.0e299 AND 1.11e300 AS avg_matches
   FROM (SELECT ddsketch(1e300, 1000000000000::bigint, 0.05, 16) AS s) q;
+
+-- The average always fits into a double, even if the sum does not.
+SELECT ddsketch_avg(ddsketch(1e304, 100000::bigint, 0.05, 16)) BETWEEN 9.5e303 AND 1.06e304 AS avg_matches;
+
+-- Large values of both signs cancel out, both in the average and in the sum
+-- (although adding just the negative ones overflows).
+SELECT ddsketch_avg(ddsketch(v, 100000::bigint, 0.05, 16)) AS symmetric_avg,
+       ddsketch_sum(ddsketch(v, 100000::bigint, 0.05, 16)) AS symmetric_sum
+  FROM (VALUES (-1e304), (1e304)) t(v);
+
+SELECT ddsketch_sum(ddsketch(v, c, 0.05, 16)) BETWEEN 9.5e303 AND 1.06e304 AS sum_matches
+  FROM (VALUES (-1e304, 100000::bigint), (1e304, 100001::bigint)) t(v, c);
+
+-- A sum that does not fit into a double is an error, as for the built-in
+-- aggregates.
+SELECT ddsketch_sum(ddsketch(1e304, 100000::bigint, 0.05, 16));
+SELECT ddsketch_sum(ddsketch(-1e304, 100000::bigint, 0.05, 16));
