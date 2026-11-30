@@ -71,3 +71,27 @@ SELECT ddsketch_percentile_of(ddsketch(1.0, 0.05, 16), 1.0) AS positive,
 -- Keep odd halves in both stores, without halving the zero bucket.
 SELECT ddsketch_percentile_of(ddsketch(v, n, 0.05, 16), ARRAY[-1.0, 0.0, 1.0, 2.0]::float8[]) AS ranks
 FROM (VALUES (-1.0, 3::bigint), (0.0, 2), (1.0, 3)) t(v, n);
+
+-- The maximum (percentile 1.0) has to be one of the values in the sketch, even
+-- for counts that can't be represented exactly as a double (i.e. above 2^53).
+-- The rank of the percentile must not get rounded past the last value, which
+-- for sketches without positive values used to produce a positive result.
+WITH counts(c) AS (
+    VALUES (9007199254740992::bigint), (9007199254740993), (9007199254740996),
+           (4611686018427387904), (9223372036854775807)
+)
+SELECT c,
+       ddsketch_percentile(ddsketch_add(NULL::ddsketch, -1.0, c, 0.05, 16), 1.0)
+         = ddsketch_percentile(ddsketch_add(NULL::ddsketch, -1.0, 0.05, 16), 1.0) AS negative,
+       ddsketch_percentile(ddsketch_add(NULL::ddsketch, 0.0, c, 0.05, 16), 1.0) = 0 AS zero,
+       ddsketch_percentile(ddsketch_add(NULL::ddsketch, 1.0, c, 0.05, 16), 1.0)
+         = ddsketch_percentile(ddsketch_add(NULL::ddsketch, 1.0, 0.05, 16), 1.0) AS positive,
+       ddsketch_percentile(ddsketch_add(NULL::ddsketch, -1.0, c, 0.05, 16), ARRAY[0.0, 0.5, 1.0])
+         = ddsketch_percentile(ddsketch_add(NULL::ddsketch, -1.0, 0.05, 16), ARRAY[0.0, 0.5, 1.0]) AS percentiles
+  FROM counts ORDER BY c;
+
+-- negative values and zeroes, with the counts adding up to the largest bigint
+SELECT ddsketch_percentile(ddsketch(v, c, 0.05, 16), 0.0) < 0 AS min_is_negative,
+       ddsketch_percentile(ddsketch(v, c, 0.05, 16), 1.0) = 0 AS max_is_zero
+  FROM (VALUES (-5.0, 4611686018427387904::bigint),
+               ( 0.0, 4611686018427387903::bigint)) t(v, c);

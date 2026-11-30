@@ -284,6 +284,8 @@ static const double *array_to_double(ArrayType *v, const char *what, int *len);
 
 static ddsketch_aggstate_t *ddsketch_copy(ddsketch_aggstate_t *state);
 
+static int64 ddsketch_count_fraction(int64 count, double fraction, bool round_up);
+
 /* mapping to bucket indexes etc. */
 static double ddsketch_log_gamma(double multiplier, double value);
 static double ddsketch_pow_gamma(double multiplier, double value);
@@ -453,10 +455,25 @@ ddsketch_compute_quantiles(ddsketch_t *sketch,
 		int		j;
 		int		index = 0;
 		int64	count = 0;
-		double	goal = (percentiles[i] * (sketch->count - 1));
+		int64	rank;
 		bucket_t *buckets;
 
 		CHECK_FOR_INTERRUPTS();
+
+		/*
+		 * Rank (counting from 0) of the value to return, i.e. the number of
+		 * values to skip. It's the requested fraction of the highest rank
+		 * (count - 1), rounded down.
+		 *
+		 * The rank is calculated as an integer clamped to the highest rank,
+		 * and compared to the (integer) number of values seen so far. Doing
+		 * that in double precision is not reliable for counts above 2^53,
+		 * which can't be represented exactly. The rank might get rounded up
+		 * (or the number of values down), so that not even the last bucket
+		 * exceeds it. We'd then walk off the end of the stores, and return
+		 * a value from a store that does not contain the rank at all.
+		 */
+		rank = ddsketch_count_fraction(sketch->count - 1, percentiles[i], false);
 
 		/*
 		 * Process the negative, zero and positive stores, in this order.
@@ -468,12 +485,12 @@ ddsketch_compute_quantiles(ddsketch_t *sketch,
 			count += buckets[j].count;
 			index = buckets[j].index;
 
-			if (count > goal)
+			if (count > rank)
 				break;
 		}
 
 		/* are we done after processing the negative store? */
-		if (count > goal)
+		if (count > rank)
 		{
 			result[i] = -ddsketch_map_value(offset, multiplier, gamma, index);
 			continue;
@@ -483,7 +500,7 @@ ddsketch_compute_quantiles(ddsketch_t *sketch,
 		count += sketch->zero_count;
 
 		/* are we done after processing the zero bucket? */
-		if (count > goal)
+		if (count > rank)
 		{
 			result[i] = 0;
 			continue;
@@ -496,11 +513,12 @@ ddsketch_compute_quantiles(ddsketch_t *sketch,
 			count += buckets[j].count;
 			index = buckets[j].index;
 
-			if (count > goal)
+			if (count > rank)
 				break;
 		}
 
-		Assert(count >= goal);
+		/* the rank is lower than the count, so there has to be a bucket */
+		Assert(count > rank);
 
 		result[i] = ddsketch_map_value(offset, multiplier, gamma, index);
 	}
