@@ -3196,8 +3196,6 @@ ddsketch_trimmed_agg(bucket_t *buckets, int nbuckets, int nbuckets_negative,
 		double	bucket_from,
 				bucket_to;
 
-		double	start, end;
-
 		/*
 		 * The bucket index only encodes the magnitude, so for the negative
 		 * part of the store the bounds have to be negated (and swapped, as
@@ -3263,15 +3261,32 @@ ddsketch_trimmed_agg(bucket_t *buckets, int nbuckets, int nbuckets_negative,
 		 */
 		if (count_add > 0)
 		{
+			double	range = (bucket_to - bucket_from);
+			double	start = bucket_from;
+			double	end = bucket_to;
+
 			/*
 			 * Assume the values in the bucket are distributed uniformly, so
 			 * make sure we include just the appropriate part of the bucket.
+			 *
+			 * The part is determined by fractions of the bucket, which have
+			 * to be calculated first. Multiplying the range by the counts
+			 * might overflow for buckets with high counts and/or wide ranges,
+			 * although the result is always a value within the bucket.
 			 */
-			start = bucket_from + (count_skip * (bucket_to - bucket_from)) / bucket_count;
-			end = bucket_from + ((count_skip + count_add) * (bucket_to - bucket_from)) / bucket_count;
+			if (count_skip > 0)
+				start = bucket_from + range * ((double) count_skip / bucket_count);
 
-			/* increment the sum / count */
-			sum += (start + end) / 2.0 * count_add;
+			if (count_skip + count_add < bucket_count)
+				end = bucket_from + range * ((double) (count_skip + count_add) / bucket_count);
+
+			/*
+			 * Increment the sum / count. The middle of the part is the average
+			 * of the values in it. The boundaries are halved before adding
+			 * them, because the sum might overflow (for values in the top half
+			 * of the double range).
+			 */
+			sum += ((start / 2.0) + (end / 2.0)) * count_add;
 			count += count_add;
 		}
 

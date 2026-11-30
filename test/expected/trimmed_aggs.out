@@ -440,3 +440,27 @@ SELECT ddsketch_sum(extreme, 0.25, 0.75) = ddsketch_sum(moderate, 0.25, 0.75) AS
  t           | t
 (1 row)
 
+-- Values (and counts) high enough to overflow the intermediate calculations
+-- must not break the results, as long as the results fit into a double.
+-- a single value in the top half of the double range (the boundaries of the
+-- bucket can't be simply added when calculating the middle)
+SELECT ddsketch_sum(s) BETWEEN 9.5e307 AND 1.06e308 AS sum_matches,
+       ddsketch_avg(s) BETWEEN 9.5e307 AND 1.06e308 AS avg_matches,
+       ddsketch_sum(s) = -ddsketch_sum(n) AS negative_sum_matches,
+       ddsketch_avg(s) = -ddsketch_avg(n) AS negative_avg_matches
+  FROM (SELECT ddsketch(1e308, 0.05, 16) AS s, ddsketch(-1e308, 0.05, 16) AS n) q;
+ sum_matches | avg_matches | negative_sum_matches | negative_avg_matches 
+-------------+-------------+----------------------+----------------------
+ t           | t           | t                    | t
+(1 row)
+
+-- a small part of a bucket with a lot of large values (the range of the
+-- bucket can't be simply multiplied by the number of values)
+SELECT ddsketch_sum(s, 0.999999, 1.0) BETWEEN 9.0e305 AND 1.11e306 AS sum_matches,
+       ddsketch_avg(s, 0.999999, 1.0) BETWEEN 9.0e299 AND 1.11e300 AS avg_matches
+  FROM (SELECT ddsketch(1e300, 1000000000000::bigint, 0.05, 16) AS s) q;
+ sum_matches | avg_matches 
+-------------+-------------
+ t           | t
+(1 row)
+
