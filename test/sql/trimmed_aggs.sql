@@ -178,3 +178,15 @@ ORDER BY v, n, p;
 -- a nonempty interval inside one rank must continue to include that rank.
 SELECT ddsketch_sum(ddsketch(1.0, 3::bigint, 0.05, 16), 0.4, 0.41) BETWEEN 0.95 AND 1.05 AS nonempty_sum,
        ddsketch_avg(ddsketch(1.0, 3::bigint, 0.05, 16), 0.4, 0.41) BETWEEN 0.95 AND 1.05 AS nonempty_average;
+
+-- An outlier that is trimmed away must not affect the result in any way, no
+-- matter how extreme it is. Calculating the middle of the bucket with the
+-- extreme value overflows, which must not matter for a bucket that is
+-- outside the range.
+WITH sketches AS (
+    SELECT ddsketch(a, 0.05, 16) AS extreme, ddsketch(b, 0.05, 16) AS moderate
+      FROM (VALUES (-1e308, -10.0), (1.0, 1.0), (2.0, 2.0), (3.0, 3.0)) t(a, b)
+)
+SELECT ddsketch_sum(extreme, 0.25, 0.75) = ddsketch_sum(moderate, 0.25, 0.75) AS sum_matches,
+       ddsketch_avg(extreme, 0.25, 0.75) = ddsketch_avg(moderate, 0.25, 0.75) AS avg_matches
+  FROM sketches;

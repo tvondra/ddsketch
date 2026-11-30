@@ -3254,15 +3254,26 @@ ddsketch_trimmed_agg(bucket_t *buckets, int nbuckets, int nbuckets_negative,
 		Assert(count_add + count_skip <= bucket_count);
 
 		/*
-		 * Assume the values in the bucket are distributed uniformly, so
-		 * make sure we include just the appropriate part of the bucket.
+		 * Ignore buckets that are entirely outside the range (i.e. below the
+		 * low threshold). There's nothing to add, and such bucket must not
+		 * affect the result in any way, no matter how extreme the values in
+		 * it are - that's the whole point of trimming. If the calculation
+		 * overflowed for the bucket, adding the infinity multiplied by the
+		 * zero count would turn the sum into NaN.
 		 */
-		start = bucket_from + (count_skip * (bucket_to - bucket_from)) / bucket_count;
-		end = bucket_from + ((count_skip + count_add) * (bucket_to - bucket_from)) / bucket_count;
+		if (count_add > 0)
+		{
+			/*
+			 * Assume the values in the bucket are distributed uniformly, so
+			 * make sure we include just the appropriate part of the bucket.
+			 */
+			start = bucket_from + (count_skip * (bucket_to - bucket_from)) / bucket_count;
+			end = bucket_from + ((count_skip + count_add) * (bucket_to - bucket_from)) / bucket_count;
 
-		/* increment the sum / count */
-		sum += (start + end) / 2.0 * count_add;
-		count += count_add;
+			/* increment the sum / count */
+			sum += (start + end) / 2.0 * count_add;
+			count += count_add;
+		}
 
 		/* consider the whole bucket processed */
 		count_done += bucket_count;
