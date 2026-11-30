@@ -50,7 +50,7 @@ BEGIN
                 -- RAISE NOTICE '% % %', v_alpha, v_buckets_1, v_rows_1;
 
                 -- second random ddsketch
-                v_buckets_2 := pow(10, v_scale_1) + (random() * pow(10, (v_scale_1 + 1)))::int;
+                v_buckets_2 := pow(10, v_scale_2) + (random() * pow(10, (v_scale_2 + 1)))::int;
                 v_buckets_2 := GREATEST(500, LEAST(v_buckets_2, 32768));
 
                 v_rows_2 := (random() * v_buckets_2 * 10);

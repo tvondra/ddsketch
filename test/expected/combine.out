@@ -86,7 +86,7 @@ BEGIN
                 INSERT INTO digest_combine_test SELECT 1, ddsketch(v * random(), v_alpha, v_buckets) FROM generate_series(1, v_rows) v;
 
                 -- second random ddsketch
-                v_buckets := pow(10, v_scale_1) + (random() * pow(10, (v_scale_1 + 1)))::int;
+                v_buckets := pow(10, v_scale_2) + (random() * pow(10, (v_scale_2 + 1)))::int;
                 v_buckets := GREATEST(500, LEAST(v_buckets, 32768));
 
                 v_rows := (random() * v_buckets * 10);
@@ -108,7 +108,7 @@ BEGIN
                 --    RAISE NOTICE '%', v_rec."QUERY PLAN";
                 -- END LOOP;
 
-                -- tdigest_combine(d1, d2)
+                -- ddsketch_combine(d1, d2)
                 PERFORM ddsketch(d) FROM digest_combine_test;
 
             END LOOP;
