@@ -113,14 +113,14 @@ SELECT
   index,
   bucket_index,
   trunc_value(bucket_min) as bucket_min,
-  trunc_value(bucket_min) as bucket_max
+  trunc_value(bucket_max) as bucket_max
 FROM ddsketch_buckets(0.05, 0.5, 5);
 
 SELECT
   index,
   bucket_index,
   trunc_value(bucket_min) as bucket_min,
-  trunc_value(bucket_min) as bucket_max
+  trunc_value(bucket_max) as bucket_max
 FROM ddsketch_buckets(0.05, -5, -0.5);
 
 
