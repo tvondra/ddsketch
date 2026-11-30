@@ -747,10 +747,12 @@ ddsketch_store_add(ddsketch_aggstate_t *state, bool positive, int index, int64 c
 
 		/* if still full, we've reached the maximum */
 		if (STATE_BUCKETS_FULL(state))
-			elog(ERROR, "bucket overflow (used %d, allocated %d, max %d)",
-				 state->nbuckets,
-				 state->nbuckets_allocated,
-				 state->maxbuckets);
+			ereport(ERROR,
+					(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+					 errmsg("bucket overflow (used %d, allocated %d, max %d)",
+							state->nbuckets,
+							state->nbuckets_allocated,
+							state->maxbuckets)));
 
 		/* otherwise reallocate the space to add space */
 		state->buckets = repalloc0(state->buckets,
@@ -1002,8 +1004,10 @@ check_percentiles(const double *percentiles, int npercentiles)
 		CHECK_FOR_INTERRUPTS();
 
 		if (!((percentiles[i] >= 0.0) && (percentiles[i] <= 1.0)))
-			elog(ERROR, "invalid percentile value %f, should be in [0.0, 1.0]",
-				 percentiles[i]);
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("invalid percentile value %f, should be in [0.0, 1.0]",
+							percentiles[i])));
 	}
 }
 
@@ -1013,7 +1017,9 @@ static void
 check_alpha(double alpha)
 {
 	if (!((alpha >= MIN_SKETCH_ALPHA) && (alpha <= MAX_SKETCH_ALPHA)))
-			elog(ERROR, "invalid alpha value %f", alpha);
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("invalid alpha value %f", alpha)));
 }
 
 static void
@@ -1022,23 +1028,31 @@ check_sketch_parameters(double alpha, int nbuckets)
 	check_alpha(alpha);
 
 	if (nbuckets < MIN_SKETCH_BUCKETS || nbuckets > MAX_SKETCH_BUCKETS)
-		elog(ERROR, "invalid number of buckets %d", nbuckets);
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("invalid number of buckets %d", nbuckets)));
 }
 
 static void
 check_trim_values(double low, double high)
 {
 	if (!((low >= 0.0) && (low <= 1.0)))
-		elog(ERROR, "invalid low percentile value %f, should be in [0.0, 1.0]",
-			 low);
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("invalid low percentile value %f, should be in [0.0, 1.0]",
+						low)));
 
 	if (!((high >= 0.0) && (high <= 1.0)))
-		elog(ERROR, "invalid high percentile value %f, should be in [0.0, 1.0]",
-			 high);
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("invalid high percentile value %f, should be in [0.0, 1.0]",
+						high)));
 
 	if (low > high)
-		elog(ERROR, "invalid low/high percentile values %f/%f, should be low <= high",
-			 low, high);
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("invalid low/high percentile values %f/%f, should be low <= high",
+						low, high)));
 }
 
 static void
@@ -1177,7 +1191,10 @@ ddsketch_add_double_count(PG_FUNCTION_ARGS)
 
 	/* can't add values with non-positive counts */
 	if (count <= 0)
-		elog(ERROR, "invalid count value " INT64_FORMAT ", must be a positive value", count);
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("invalid count value " INT64_FORMAT ", must be a positive value",
+						count)));
 
 	ddsketch_add(state, PG_GETARG_FLOAT8(1), count);
 
@@ -1260,8 +1277,10 @@ ddsketch_merge_buckets(ddsketch_aggstate_t *state,
 
 	/* check if we exceed the allowd number of buckets */
 	if (nbuckets > state->maxbuckets)
-		elog(ERROR, "too many buckets needed %d > %d",
-			 nbuckets, state->maxbuckets);
+		ereport(ERROR,
+				(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+				 errmsg("too many buckets needed %d > %d",
+						nbuckets, state->maxbuckets)));
 
 	nbuckets_old = state->nbuckets_allocated;
 
@@ -1362,7 +1381,9 @@ ddsketch_add_sketch(PG_FUNCTION_ARGS)
 
 	/* check that the sketch and aggstate are compatible */
 	if (state->alpha != sketch->alpha)
-		elog(ERROR, "can't merge sketches with different alpha values");
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("can't merge sketches with different alpha values")));
 
 	/* use capacity from the larger input */
 	state->maxbuckets = Max(state->maxbuckets, sketch->maxbuckets);
@@ -1668,7 +1689,9 @@ ddsketch_combine(PG_FUNCTION_ARGS)
 
 	/* check that the two sketches are compatible */
 	if (src->alpha != dst->alpha)
-		elog(ERROR, "can't merge sketches with different alpha values");
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("can't merge sketches with different alpha values")));
 
 	/* use capacity from the larger input */
 	dst->maxbuckets = Max(dst->maxbuckets, src->maxbuckets);
@@ -1766,10 +1789,14 @@ ddsketch_add_double_increment(PG_FUNCTION_ARGS)
 		 * ddsketch value. Make sure the value was supplied.
 		 */
 		if (PG_ARGISNULL(2))
-			elog(ERROR, "alpha value not supplied, but ddsketch is NULL");
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("alpha value not supplied, but ddsketch is NULL")));
 
 		if (PG_ARGISNULL(3))
-			elog(ERROR, "nbuckets value not supplied, but ddsketch is NULL");
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("nbuckets value not supplied, but ddsketch is NULL")));
 
 		alpha = PG_GETARG_FLOAT8(2);
 		maxbuckets = PG_GETARG_INT32(3);
@@ -1841,10 +1868,14 @@ ddsketch_add_double_count_increment(PG_FUNCTION_ARGS)
 		 * ddsketch value. Make sure the value was supplied.
 		 */
 		if (PG_ARGISNULL(3))
-			elog(ERROR, "alpha value not supplied, but ddsketch is NULL");
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("alpha value not supplied, but ddsketch is NULL")));
 
 		if (PG_ARGISNULL(4))
-			elog(ERROR, "nbuckets value not supplied, but ddsketch is NULL");
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("nbuckets value not supplied, but ddsketch is NULL")));
 
 		alpha = PG_GETARG_FLOAT8(3);
 		maxbuckets = PG_GETARG_INT32(4);
@@ -1872,7 +1903,10 @@ ddsketch_add_double_count_increment(PG_FUNCTION_ARGS)
 
 	/* can't add values with non-positive counts */
 	if (count <= 0)
-		elog(ERROR, "invalid count value " INT64_FORMAT ", must be a positive value", count);
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("invalid count value " INT64_FORMAT ", must be a positive value",
+						count)));
 
 	ddsketch_add(state, PG_GETARG_FLOAT8(1), count);
 
@@ -1929,10 +1963,14 @@ ddsketch_add_double_array_increment(PG_FUNCTION_ARGS)
 		 * ddsketch value. Make sure the value was supplied.
 		 */
 		if (PG_ARGISNULL(2))
-			elog(ERROR, "alpha value not supplied, but ddsketch is NULL");
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("alpha value not supplied, but ddsketch is NULL")));
 
 		if (PG_ARGISNULL(3))
-			elog(ERROR, "nbuckets value not supplied, but ddsketch is NULL");
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("nbuckets value not supplied, but ddsketch is NULL")));
 
 		alpha = PG_GETARG_FLOAT8(2);
 		maxbuckets = PG_GETARG_INT32(3);
@@ -2003,7 +2041,9 @@ ddsketch_union_double_increment(PG_FUNCTION_ARGS)
 
 	/* check that the two sketches are compatible */
 	if (sketch->alpha != state->alpha)
-		elog(ERROR, "can't merge sketches with different alpha values");
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("can't merge sketches with different alpha values")));
 
 	/* use capacity from the larger input */
 	state->maxbuckets = Max(state->maxbuckets, sketch->maxbuckets);
@@ -2613,11 +2653,15 @@ array_to_double(ArrayType *v, const char *what, int *len)
 	 * array is well-formed, it just has nothing in it.
 	 */
 	if (nitems == 0)
-		elog(ERROR, "the array must not be empty");
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("the array must not be empty")));
 
 	/* this is a special-purpose function for single-dimensional arrays */
 	if (ndims != 1)
-		elog(ERROR, "expected a single-dimensional array (dims = %d)", ndims);
+		ereport(ERROR,
+				(errcode(ERRCODE_ARRAY_SUBSCRIPT_ERROR),
+				 errmsg("expected a single-dimensional array (dims = %d)", ndims)));
 
 	element_type = ARR_ELEMTYPE(v);
 
@@ -2626,7 +2670,9 @@ array_to_double(ArrayType *v, const char *what, int *len)
 		elog(ERROR, "array_to_double expects FLOAT8 array");
 
 	if (array_contains_nulls(v))
-		elog(ERROR, "NULL not allowed as %s", what);
+		ereport(ERROR,
+				(errcode(ERRCODE_NULL_VALUE_NOT_ALLOWED),
+				 errmsg("NULL not allowed as %s", what)));
 
 	(*len) = nitems;
 
@@ -2926,7 +2972,9 @@ ddsketch_param_buckets(PG_FUNCTION_ARGS)
 
 		/* Did we get a sensible range? */
 		if (min_value > max_value)
-			elog(ERROR, "invalid range (%e > %e)", min_value, max_value);
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("invalid range (%e > %e)", min_value, max_value)));
 
 		/*
 		 * Consider the indexable range. For the upper bound, we can't do much
@@ -2936,15 +2984,21 @@ ddsketch_param_buckets(PG_FUNCTION_ARGS)
 		 * XXX Make sure to reject NaN/infinity values.
 		 */
 		if (!isfinite(min_value) || !isfinite(max_value))
-			elog(ERROR, "invalid range (%e, %e)", min_value, max_value);
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("invalid range (%e, %e)", min_value, max_value)));
 
 		if (fabs(min_value) > max_indexable_value)
-			elog(ERROR, "minimum value is outside indexable range (%e > %e)",
-				 fabs(min_value), max_indexable_value);
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("minimum value is outside indexable range (%e > %e)",
+							fabs(min_value), max_indexable_value)));
 
 		if (fabs(max_value) > max_indexable_value)
-			elog(ERROR, "maximum value is outside indexable range (%e > %e)",
-				 fabs(max_value), max_indexable_value);
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("maximum value is outside indexable range (%e > %e)",
+							fabs(max_value), max_indexable_value)));
 
 		/*
 		 * For the other end of the indexable range (values close to 0), we can
