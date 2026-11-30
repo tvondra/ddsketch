@@ -35,7 +35,7 @@
 #if PG_VERSION_NUM >= 120000
 #include "common/shortest_dec.h"
 #else
-/* should be enough for valid alpha values i [0.0001, 0.1] range */
+/* should be enough for valid alpha values in the [0.0001, 0.1] range */
 #define DOUBLE_SHORTEST_DECIMAL_LEN 40
 #endif
 
@@ -75,10 +75,10 @@ PG_MODULE_MAGIC;
  * Values too close to zero can't be represented by the negative/positive
  * buckets, and are stored in a separate "zero bucket" (zero_count).
  *
- * XXX We could use varint instead of uint16/int64 to store the buckets,
+ * XXX We could use varint instead of int32/int64 to store the buckets,
  * which would help if most buckets are almost empty.
  *
- * XXX Maybe a bloom filter tracking existing buckets wold be helpful?
+ * XXX Maybe a bloom filter tracking existing buckets would be helpful?
  */
 typedef struct bucket_t {
 	int32	index;	/* mapping index */
@@ -127,8 +127,8 @@ typedef struct ddsketch_t {
 	(ddsketch_t *) PG_DETOAST_DATUM(PG_GETARG_DATUM(x))
 
 /*
- * An aggregate state, representing the sketch and some additional info
- * (requested percentiles, ...).
+ * An aggregate state, i.e. an in-memory representation of the sketch that
+ * values (and other sketches) can be added to.
  *
  * This is similar to the ddsketch_t struct, but includes various values
  * necessary for mapping values to buckets, determining the indexable
@@ -141,10 +141,6 @@ typedef struct ddsketch_t {
  *
  * Values too close to zero can't be represented by the negative/positive
  * buckets, and are stored in a separate "zero bucket" (zero_count).
- *
- * XXX We only ever use one of values/percentiles, never both at the same
- * time. In the future the values may use a different data types than double
- * (e.g. numeric), so we keep both fields.
  *
  * XXX Currently the code simply errors-out if the value being added would
  * require a bucket outside the maxbuckets range. But we could also combine
@@ -368,7 +364,7 @@ AssertCheckDDSketch(ddsketch_t *sketch)
 	buckets = SKETCH_BUCKETS_NEGATIVE(sketch);
 	for (i = 0; i < SKETCH_BUCKETS_NEGATIVE_COUNT(sketch); i++)
 	{
-		/* negative part sorted by index in desdending order */
+		/* negative part sorted by index in descending order */
 		Assert((i == 0) || (buckets[i-1].index > buckets[i].index));
 		Assert(buckets[i].count > 0);
 		count += buckets[i].count;
@@ -413,7 +409,7 @@ AssertCheckDDSketchAggState(ddsketch_aggstate_t *state)
 	buckets = STATE_BUCKETS_NEGATIVE(state);
 	for (i = 0; i < STATE_BUCKETS_NEGATIVE_COUNT(state); i++)
 	{
-		/* negative part sorted by index in desdending order */
+		/* negative part sorted by index in descending order */
 		Assert((i == 0) || (buckets[i-1].index > buckets[i].index));
 		Assert(buckets[i].count > 0);
 		count += buckets[i].count;
@@ -434,7 +430,7 @@ AssertCheckDDSketchAggState(ddsketch_aggstate_t *state)
 }
 
 /*
- * Estimate requested quantiles from the sketch agggregate state.
+ * Estimate requested quantiles from the sketch.
  */
 static double *
 ddsketch_compute_quantiles(ddsketch_t *sketch,
@@ -527,7 +523,7 @@ ddsketch_compute_quantiles(ddsketch_t *sketch,
 }
 
 /*
- * Estimate inverse of quantile given a value from the sketch agg state.
+ * Estimate inverse of quantile given a value from the sketch.
  *
  * Essentially an inverse to ddsketch_compute_quantiles.
  *
@@ -893,8 +889,8 @@ ddsketch_allocate(int32 flags, int64 count, double alpha, int64 zero_count,
 
 /*
  * ddsketch_aggstate_allocate
- *		allocate a ddsketch aggregate state, along with space for percentile(s)
- * and value(s) requested when calling the aggregate function
+ *		allocate a ddsketch aggregate state, with space for the requested
+ * number of buckets
  */
 static ddsketch_aggstate_t *
 ddsketch_aggstate_allocate(double alpha, int maxbuckets, int nbuckets)
@@ -907,8 +903,8 @@ ddsketch_aggstate_allocate(double alpha, int maxbuckets, int nbuckets)
 	Assert((nbuckets >= 0) && (nbuckets <= maxbuckets));
 
 	/*
-	 * We allocate a single chunk for the struct including percentiles and
-	 * buckets.
+	 * Allocate the struct. The buckets are allocated separately (see below),
+	 * so that the array can be enlarged later.
 	 */
 	len = MAXALIGN(sizeof(ddsketch_aggstate_t));
 
@@ -1070,7 +1066,7 @@ check_bucket_index(int index, int min_index, int max_index)
 
 /*
  * Add a value to the sketch (create one if needed). Transition function
- * for ddsketch aggregate with a single percentile.
+ * for the ddsketch(value, alpha, max_buckets) aggregate.
  */
 Datum
 ddsketch_add_double(PG_FUNCTION_ARGS)
@@ -1130,7 +1126,7 @@ ddsketch_add_double(PG_FUNCTION_ARGS)
 
 /*
  * Add a value with count to the ddsketch (create one if needed). Transition
- * function for ddsketch aggregate with a single percentile.
+ * function for the ddsketch(value, count, alpha, max_buckets) aggregate.
  */
 Datum
 ddsketch_add_double_count(PG_FUNCTION_ARGS)
@@ -1290,7 +1286,7 @@ ddsketch_merge_buckets(ddsketch_aggstate_t *state,
 	else
 		nbuckets = STATE_BUCKETS_POSITIVE_COUNT(state) + n;
 
-	/* check if we exceed the allowd number of buckets */
+	/* check if we exceed the allowed number of buckets */
 	if (nbuckets > state->maxbuckets)
 		ereport(ERROR,
 				(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
@@ -1346,8 +1342,8 @@ ddsketch_merge_buckets(ddsketch_aggstate_t *state,
 }
 
 /*
- * Add a value to the ddsketch (create one if needed). Transition function
- * for ddsketch aggregate with a single percentile.
+ * Merge a sketch into the aggregate state (create one if needed). Transition
+ * function for the ddsketch(sketch) aggregate.
  */
 Datum
 ddsketch_add_sketch(PG_FUNCTION_ARGS)
@@ -1461,7 +1457,7 @@ ddsketch_percentiles_of(PG_FUNCTION_ARGS)
 }
 
 /*
- * Build a ddsketch varlena value from the aggegate state.
+ * Build a ddsketch varlena value from the aggregate state.
  */
 Datum
 ddsketch_sketch(PG_FUNCTION_ARGS)
@@ -1612,11 +1608,11 @@ ddsketch_deserial(PG_FUNCTION_ARGS)
 	state = ddsketch_aggstate_allocate(tmp.alpha,
 									   tmp.maxbuckets, tmp.nbuckets);
 
-	 /*
+	/*
 	 * Copy the header, but keep the number of buckets we actually allocated
 	 * above - the serialized value describes the allocation of the state it
 	 * was produced from, which may well have been larger.
-	*/
+	 */
 	nbuckets_allocated = state->nbuckets_allocated;
 	memcpy(state, &tmp, offsetof(ddsketch_aggstate_t, buckets));
 	state->nbuckets_allocated = nbuckets_allocated;
@@ -1643,11 +1639,11 @@ ddsketch_copy(ddsketch_aggstate_t *state)
 	copy = ddsketch_aggstate_allocate(state->alpha, state->maxbuckets,
 									  state->nbuckets);
 
-	 /*
+	/*
 	 * Copy the header, but keep the number of buckets we actually allocated
-	 * above - the serialized value describes the allocation of the state it
-	 * was produced from, which may well have been larger.
-	*/
+	 * above - the header describes the allocation of the original state,
+	 * which may well be larger.
+	 */
 	nbuckets_allocated = copy->nbuckets_allocated;
 	memcpy(copy, state, offsetof(ddsketch_aggstate_t, buckets));
 	copy->nbuckets_allocated = nbuckets_allocated;
@@ -1841,10 +1837,10 @@ ddsketch_add_double_increment(PG_FUNCTION_ARGS)
 }
 
 /*
- * Add a single value to the ddsketch. This is not very efficient, as it has
- * to deserialize the ddsketch into the in-memory aggstate representation
- * and serialize it back for each call, but it's convenient and acceptable
- * for some use cases.
+ * Add a value with a count to the ddsketch. This is not very efficient, as
+ * it has to deserialize the ddsketch into the in-memory aggstate
+ * representation and serialize it back for each call, but it's convenient
+ * and acceptable for some use cases.
  *
  * When efficiency is important, it may be possible to use the batch variant
  * with first aggregating the updates into a ddsketch, and then merge that
@@ -2020,10 +2016,10 @@ ddsketch_add_double_array_increment(PG_FUNCTION_ARGS)
 }
 
 /*
- * Merge a ddsketch into another ddsketch. This is somewaht inefficient, as
+ * Merge a ddsketch into another ddsketch. This is somewhat inefficient, as
  * it has to deserialize the sketches into the in-memory aggstate values,
  * and serialize it back for each call, but it's better than doing it for
- * each individual value (like ddsketch_union_double_increment).
+ * each individual value (like ddsketch_add_double_increment).
  *
  * This is similar to hll_union.
  */
@@ -2387,7 +2383,7 @@ ddsketch_in(PG_FUNCTION_ARGS)
 
 	/*
 	 * Malformed inputs may have the wrong number of buckets, in which case
-	 * we either don't consume the whole input (nbuckets too high), or we
+	 * we either don't consume the whole input (nbuckets too low), or we
 	 * don't get all the expected buckets (nbuckets too high).
 	 */
 	if (ptr < str + slen)
@@ -2654,7 +2650,7 @@ ddsketch_count(PG_FUNCTION_ARGS)
  *
  * "what" names a single element of the array, with the article, and is used
  * when reporting a NULL element. The callers pass arrays of different things
- * (percentiles, hypothetical values, values to add to a digest), and a message
+ * (percentiles, hypothetical values, values to add to a sketch), and a message
  * naming the wrong one points at the wrong argument.
  *
  * The caller must keep the detoasted array alive while using the view.
@@ -2906,7 +2902,7 @@ ddsketch_sketch_buckets(PG_FUNCTION_ARGS)
 
 		memset(nulls, 0, sizeof(nulls));
 
-		/* Extract information from the line pointer */
+		/* position of the bucket in the sketch, and its index */
 		values[0] = Int32GetDatum(fctx->call_cntr);
 		values[1] = Int32GetDatum(bucket->index);
 
@@ -3116,7 +3112,7 @@ ddsketch_param_buckets(PG_FUNCTION_ARGS)
 
 		memset(nulls, 0, sizeof(nulls));
 
-		/* Extract information from the line pointer */
+		/* position of the bucket in the result, and its index */
 		values[0] = Int32GetDatum(fctx->call_cntr);
 		values[1] = Int32GetDatum(state->index);
 

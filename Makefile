@@ -36,8 +36,8 @@ uninstall-stale:
 dist:
 	git archive --format zip --prefix=$(EXTENSION)-$(DISTVERSION)/ -o $(EXTENSION)-$(DISTVERSION).zip HEAD
 
-# The output is tracked, so checkout timestamps do not establish whether its
-# contents match the release selected by META.json.
+# Always generate the file, so that it matches the release selected by
+# META.json (it's not tracked, but may be left over from an earlier build).
 .PHONY: latest-changes.md
 latest-changes.md: Changes META.json
 	perl -e 'while (<>) {last if /^(v?\Q${DISTVERSION}\E)/; } print "Changes for v${DISTVERSION}:\n"; while (<>) { last if /^\s*$$/; s/^\s+//; print }' Changes > $@

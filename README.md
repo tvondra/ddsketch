@@ -337,7 +337,7 @@ results for comparison.
 Computes a ddsketch with the specified accuracy. NULL values are skipped,
 and the result is NULL if there are no non-NULL values.
 
-The `alpha` and max_buckets` values should be the same for all rows. The
+The `alpha` and `max_buckets` values should be the same for all rows. The
 sketch is created using the values from the first row with a non-NULL value.
 With a parallel plan, partial sketches with different `alpha` values fail
 to combine with an error.
@@ -354,7 +354,7 @@ SELECT ddsketch(t.c, 0.05, 1024) FROM t
 - `alpha` (`double precision`) - accuracy of the sketch
 - `max_buckets` (`int`) - capacity of the sketch (maximum number of non-empty buckets)
 
-#### Returns
+#### Return value
 
 - sketch (`ddsketch` type) built on the input values
 
@@ -382,7 +382,7 @@ SELECT ddsketch(s.a, s.n, 0.05, 1024) FROM (
 - `alpha` (`double precision`) - accuracy of the sketch
 - `max_buckets` (`int`) - capacity of the sketch (maximum number of non-empty buckets)
 
-#### Returns
+#### Return value
 
 - sketch (`ddsketch` type) built on the input values
 
@@ -404,7 +404,7 @@ SELECT ddsketch(d) FROM tmp
 
 - `sketch` (`ddsketch`) - sketch to merge into the result
 
-#### Returns
+#### Return value
 
 - sketch (`ddsketch` type) built from the input sketches
 
