@@ -1205,3 +1205,39 @@ FROM (VALUES (1, NULL::float8, NULL::float8, NULL::integer),
           2 |        4
 (1 row)
 
+-- A partition with only NULL values has no partial state. There is nothing
+-- to serialize or to combine for it (the executor takes care of that, the
+-- serialization and deserialization functions are strict), and the result
+-- has to be the same as without the partition - no matter if it's the first
+-- or the last one.
+SET enable_partitionwise_aggregate = on;
+SET max_parallel_workers_per_gather = 0;
+CREATE TEMP TABLE null_parts (part integer, v double precision) PARTITION BY LIST (part);
+CREATE TEMP TABLE null_parts_a PARTITION OF null_parts FOR VALUES IN (0);
+CREATE TEMP TABLE null_parts_b PARTITION OF null_parts FOR VALUES IN (1);
+CREATE TEMP TABLE null_parts_c PARTITION OF null_parts FOR VALUES IN (2);
+CREATE TEMP TABLE null_parts_d PARTITION OF null_parts FOR VALUES IN (3);
+INSERT INTO null_parts SELECT 0, NULL FROM generate_series(1, 10);
+INSERT INTO null_parts SELECT 1, i FROM generate_series(1, 10) s(i);
+INSERT INTO null_parts SELECT 2, i FROM generate_series(1, 5) s(i);
+INSERT INTO null_parts SELECT 3, NULL FROM generate_series(1, 10);
+ANALYZE null_parts;
+SELECT ddsketch_count(ddsketch(v, 0.05, 16)) AS unweighted,
+       ddsketch_count(ddsketch(v, 2::bigint, 0.05, 16)) AS weighted
+FROM null_parts;
+ unweighted | weighted 
+------------+----------
+         15 |       30
+(1 row)
+
+SELECT ddsketch(v, 0.05, 16) IS NULL AS unweighted,
+       ddsketch(v, 2::bigint, 0.05, 16) IS NULL AS weighted
+FROM null_parts WHERE part IN (0, 3);
+ unweighted | weighted 
+------------+----------
+ t          | t
+(1 row)
+
+DROP TABLE null_parts;
+RESET enable_partitionwise_aggregate;
+RESET max_parallel_workers_per_gather;

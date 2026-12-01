@@ -72,6 +72,26 @@ SELECT ddsketch_percentile_of(ddsketch(1.0, 0.05, 16), 1.0) AS positive,
 SELECT ddsketch_percentile_of(ddsketch(v, n, 0.05, 16), ARRAY[-1.0, 0.0, 1.0, 2.0]::float8[]) AS ranks
 FROM (VALUES (-1.0, 3::bigint), (0.0, 2), (1.0, 3)) t(v, n);
 
+-- Values up to min_indexable (inclusive) are treated as zero, so the result
+-- is the fraction of values in the negative buckets and in the zero bucket,
+-- no matter what is in the buckets next to the zero bucket. The first larger
+-- values are in those buckets. Multiplying by (1 + 1e-15) gives a value just
+-- a couple of representable values above the boundary.
+WITH sketch AS (
+    SELECT m, ddsketch(v, 0.05, 16) AS s
+    FROM (SELECT min_indexable AS m FROM ddsketch_info(0.05)) info,
+         LATERAL (VALUES (-m * (1 + 1e-15)), (0.0), (m * (1 + 1e-15))) t(v)
+    GROUP BY m
+)
+SELECT round(ddsketch_percentile_of(s, -m * (1 + 1e-15))::numeric, 4) AS below_negative_boundary,
+       round(ddsketch_percentile_of(s, -m)::numeric, 4) AS negative_boundary,
+       round(ddsketch_percentile_of(s, m)::numeric, 4) AS positive_boundary,
+       round(ddsketch_percentile_of(s, m * (1 + 1e-15))::numeric, 4) AS above_positive_boundary,
+       ddsketch_percentile_of(s, ARRAY[-m * (1 + 1e-15), -m, m, m * (1 + 1e-15)])
+         = ARRAY[ddsketch_percentile_of(s, -m * (1 + 1e-15)), ddsketch_percentile_of(s, -m),
+                 ddsketch_percentile_of(s, m), ddsketch_percentile_of(s, m * (1 + 1e-15))] AS array_matches
+FROM sketch;
+
 -- The maximum (percentile 1.0) has to be one of the values in the sketch, even
 -- for counts that can't be represented exactly as a double (i.e. above 2^53).
 -- The rank of the percentile must not get rounded past the last value, which

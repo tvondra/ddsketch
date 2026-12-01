@@ -167,3 +167,27 @@ FROM (
     UNION ALL
     SELECT -max_indexable FROM ddsketch_info(0.1)
 ) t;
+
+-- The same for the smallest indexable magnitudes. Values up to min_indexable
+-- (inclusive) are represented by the zero bucket, anything larger gets
+-- a regular bucket. Multiplying by (1 + 1e-15) gives a value just a couple
+-- of representable values above the boundary.
+SELECT kind, (i).count, (i).zero_count, (i).negative_buckets, (i).positive_buckets
+FROM (
+    SELECT kind, ddsketch_info(ddsketch(v, 0.05, 16)) AS i
+    FROM (SELECT min_indexable AS m FROM ddsketch_info(0.05)) info,
+         LATERAL (VALUES ('at min_indexable', m),
+                         ('at min_indexable', -m),
+                         ('above min_indexable', m * (1 + 1e-15)),
+                         ('above min_indexable', -m * (1 + 1e-15))) t(kind, v)
+    GROUP BY kind
+) foo
+ORDER BY kind;
+
+-- The lowest and highest alpha (and capacity) are valid values too.
+SELECT ddsketch_count(ddsketch(v, 0.0001, 16)) AS lowest_alpha,
+       ddsketch_count(ddsketch(v, 0.1, 32768)) AS highest_alpha
+FROM generate_series(1, 10) v;
+
+SELECT (SELECT min_indexable > 0 FROM ddsketch_info(0.0001)) AS lowest_alpha,
+       (SELECT min_indexable > 0 FROM ddsketch_info(0.1)) AS highest_alpha;

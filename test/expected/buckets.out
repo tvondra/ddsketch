@@ -111,3 +111,29 @@ SELECT * FROM ddsketch_buckets(0.05, -2.46e-308, 2.4592921594026965e-308);
      0 |        -7077 | -2.4733473470064397e-308 | -2.2377904568152274e-308
 (1 row)
 
+-- a range with a single value is the bucket for that value, and the largest
+-- indexable values are valid endpoints
+SELECT count(*) FROM ddsketch_buckets(0.05, 1.0, 1.0);
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM ddsketch_buckets(0.05, -1.0, -1.0);
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM ddsketch_info(0.05) i, ddsketch_buckets(0.05, i.max_indexable, i.max_indexable);
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM ddsketch_info(0.05) i, ddsketch_buckets(0.05, -i.max_indexable, -i.max_indexable);
+ count 
+-------
+     1
+(1 row)
+
