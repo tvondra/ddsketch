@@ -532,11 +532,11 @@ ddsketch_compute_quantiles(ddsketch_t *sketch,
  * result is divided by the total count. The zero bucket is an exception and is
  * not halved.
  *
- * XXX Unlike ddsketch_compute_quantiles, there's no guarantee regarding
- * errors guarantees - the relative error guarantees are due to sizing
- * the bucket ranges [min,max] in a smart way, so that (max-min)/min is
- * less than the desired error. But we have no control over how many
- * values fall into the bucket, which is what matter for quantiles_of.
+ * XXX Unlike ddsketch_compute_quantiles, there are no guarantees regarding
+ * the error - the relative error guarantees are due to sizing the bucket
+ * ranges [min,max] in a smart way, so that (max-min)/min is less than the
+ * desired error. But we have no control over how many values fall into
+ * the bucket, which is what matters for quantiles_of.
  * In extreme case all the values may be in a single bucket, and we don't
  * know if all are below/above the parameter, or what. The best thing
  * we can do is assuming it's in the middle of the bucket.
@@ -805,7 +805,7 @@ ddsketch_add(ddsketch_aggstate_t *state, double value, int64 count)
 
 	AssertCheckDDSketchAggState(state);
 
-	/* make sure we're not adding bogus NaN/infinity values as centroids */
+	/* make sure we're not adding bogus NaN/infinity values to the sketch */
 	if (!isfinite(value))
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
