@@ -5,8 +5,8 @@ WITH
   data AS (SELECT (CASE WHEN mod(i,2) = 0 THEN NULL ELSE (i / 50.0 - 100.0) END) AS v, 1 + mod(i,5) c FROM generate_series(1,2500) s(i) ORDER BY md5(i::text))
 SELECT
     round(p,2) AS p,
-    check_relative_error(a, b, 0.05) AS check_error,
-    print_relative_error(a, b, 0.05) AS error_info
+    check_relative_error(a, b, 0.01) AS check_error,
+    print_relative_error(a, b, 0.01) AS error_info
 FROM (
   SELECT
     p,
@@ -37,8 +37,8 @@ WITH
   data_exp AS (SELECT data.* FROM data, lateral generate_series(1, data.c))
 SELECT
     round(p,2) AS p,
-    check_relative_error(a, b, 0.05) AS check_error,
-    print_relative_error(a, b, 0.05) AS error_info
+    check_relative_error(a, b, 0.01) AS check_error,
+    print_relative_error(a, b, 0.01) AS error_info
 FROM (
   SELECT
     p,
@@ -68,8 +68,8 @@ WITH
   data AS (SELECT (CASE WHEN mod(i,2) = 0 THEN NULL ELSE (i / 50.0 - 100.0) END) AS v, 1 + mod(i,5) c FROM generate_series(1,2500) s(i) ORDER BY md5(i::text))
 SELECT
     round(p,2) AS p,
-    check_relative_error(a, b, 0.05) AS check_error,
-    print_relative_error(a, b, 0.05) AS error_info
+    check_relative_error(a, b, 0.01) AS check_error,
+    print_relative_error(a, b, 0.01) AS error_info
 FROM (
   SELECT
     p,
@@ -188,8 +188,8 @@ WITH
   data AS (SELECT NULL AS v, 1 AS c UNION ALL SELECT * FROM (SELECT (CASE WHEN mod(i,2) = 0 THEN NULL ELSE (i / 50.0 - 100.0) END) AS v, 1 + mod(i,5) c FROM generate_series(1,2500) s(i) ORDER BY md5(i::text)) foo)
 SELECT
     round(p,2) AS p,
-    check_relative_error(a, b, 0.05) AS check_error,
-    print_relative_error(a, b, 0.05) AS error_info
+    check_relative_error(a, b, 0.01) AS check_error,
+    print_relative_error(a, b, 0.01) AS error_info
 FROM (
   SELECT
     p,
@@ -220,8 +220,8 @@ WITH
   data_exp AS (SELECT data.* FROM data, lateral generate_series(1, data.c))
 SELECT
     round(p,2) AS p,
-    check_relative_error(a, b, 0.05) AS check_error,
-    print_relative_error(a, b, 0.05) AS error_info
+    check_relative_error(a, b, 0.01) AS check_error,
+    print_relative_error(a, b, 0.01) AS error_info
 FROM (
   SELECT
     p,
@@ -251,8 +251,8 @@ WITH
   data AS (SELECT NULL AS v, 1 AS c UNION ALL SELECT * FROM (SELECT (CASE WHEN mod(i,2) = 0 THEN NULL ELSE (i / 50.0 - 100.0) END) AS v, 1 + mod(i,5) c FROM generate_series(1,2500) s(i) ORDER BY md5(i::text)) foo)
 SELECT
     round(p,2) AS p,
-    check_relative_error(a, b, 0.05) AS check_error,
-    print_relative_error(a, b, 0.05) AS error_info
+    check_relative_error(a, b, 0.01) AS check_error,
+    print_relative_error(a, b, 0.01) AS error_info
 FROM (
   SELECT
     p,
