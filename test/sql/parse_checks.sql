@@ -123,3 +123,84 @@ SELECT 'flags 0 count 2 alpha 0.1 zero_count 0 maxbuckets 1024 buckets 2 2 (3537
 SELECT 'flags 0 count 9223372036854775807 alpha 0.050000 zero_count 0 maxbuckets 1024 buckets 1 0 (0, 9223372036854775807)'::ddsketch;
 SELECT 'flags 0 count 9223372036854775807 alpha 0.050000 zero_count 9223372036854775806 maxbuckets 1024 buckets 1 1 (0, 1)'::ddsketch;
 SELECT 'flags 0 count 9223372036854775807 alpha 0.050000 zero_count 0 maxbuckets 1024 buckets 2 1 (0, 9223372036854775806) (7, 1)'::ddsketch;
+
+-- soft errors
+--
+-- Since PostgreSQL 16 the caller of an input function may ask for the error
+-- to be saved instead of thrown. That's how pg_input_is_valid() tests a value
+-- without failing, and how COPY skips malformed rows with ON_ERROR ignore -
+-- so the input function must not throw any of the errors above on its own.
+--
+-- Run one value for each error check (and a valid one) through
+-- pg_input_is_valid() and pg_input_error_info(). None of them may raise an
+-- error, and the saved message has to be the one an ordinary cast throws.
+CREATE TABLE parse_checks_inputs (id int, v text);
+
+INSERT INTO parse_checks_inputs VALUES
+    ( 1, 'flags 0count 3 alpha 0.050000 zero_count 1 maxbuckets 1024 buckets 2 1 (0, 1) (7, 1)'),
+    ( 2, ' flags 0 count 3 alpha 0.050000 zero_count 1 maxbuckets 1024 buckets 2 1 (0, 1) (7, 1)'),
+    ( 3, 'flags 0 count 3 alpha 0.050000 zero 1 maxbuckets 1024 buckets 2 1 (0, 1) (7, 1)'),
+    ( 4, 'flags 0 count 3 alpha 0.050000 zero_count 1 maxbuckets x buckets 2 1 (0, 1) (7, 1)'),
+    ( 5, 'flags 0 count 3 alpha 0.050000 zero_count 1 maxbuckets 1024 buckets 2 1 (0, 9223372036854775808) (7, 1)'),
+    ( 6, 'flags 0 count 3 alpha 0.050000 zero_count 1 maxbuckets 1024 buckets 2 2147483648 (0, 1) (7, 1)'),
+    ( 7, 'flags 0 count 3 alpha x zero_count 1 maxbuckets 1024 buckets 2 1 (0, 1) (7, 1)'),
+    ( 8, 'flags 0 count 3 alpha 1e999 zero_count 1 maxbuckets 1024 buckets 2 1 (0, 1) (7, 1)'),
+    ( 9, 'flags 1 count 3 alpha 0.050000 zero_count 1 maxbuckets 1024 buckets 2 1 (0, 1) (7, 1)'),
+    (10, 'flags 0 count 3 alpha 0.5 zero_count 1 maxbuckets 1024 buckets 2 1 (0, 1) (7, 1)'),
+    (11, 'flags 0 count 3 alpha 0.050000 zero_count 1 maxbuckets 8 buckets 2 1 (0, 1) (7, 1)'),
+    (12, 'flags 0 count 3 alpha 0.050000 zero_count 1 maxbuckets 1024 buckets -1 1 (0, 1) (7, 1)'),
+    (13, 'flags 0 count 3 alpha 0.050000 zero_count 1 maxbuckets 1024 buckets 2 -1 (0, 1) (7, 1)'),
+    (14, 'flags 0 count 3 alpha 0.050000 zero_count 1 maxbuckets 1024 buckets 2 3 (0, 1) (7, 1)'),
+    (15, 'flags 0 count 3 alpha 0.050000 zero_count 1 maxbuckets 16 buckets 17 1 (0, 1) (7, 1)'),
+    (16, 'flags 0 count 0 alpha 0.050000 zero_count 1 maxbuckets 1024 buckets 2 1 (0, 1) (7, 1)'),
+    (17, 'flags 0 count 3 alpha 0.050000 zero_count -1 maxbuckets 1024 buckets 2 1 (0, 1) (7, 1)'),
+    (18, 'flags 0 count 3 alpha 0.050000 zero_count 4 maxbuckets 1024 buckets 2 1 (0, 1) (7, 1)'),
+    (19, 'flags 0 count 2 alpha 0.1 zero_count 0 maxbuckets 1024 buckets 2 0 (-3529, 1) (3538, 1)'),
+    (20, 'flags 0 count 3 alpha 0.050000 zero_count 1 maxbuckets 1024 buckets 2 2 (0, 1) (7, 1)'),
+    (21, 'flags 0 count 3 alpha 0.050000 zero_count 1 maxbuckets 1024 buckets 2 0 (7, 1) (0, 1)'),
+    (22, 'flags 0 count 3 alpha 0.050000 zero_count 1 maxbuckets 1024 buckets 2 1 (0, 0) (7, 1)'),
+    (23, 'flags 0 count 9223372036854775807 alpha 0.050000 zero_count 1 maxbuckets 1024 buckets 1 0 (0, 9223372036854775807)'),
+    (24, 'flags 0 count 3 alpha 0.050000 zero_count 1 maxbuckets 1024 buckets 1 1 (0, 1) (7, 1)'),
+    (25, 'flags 0 count 4 alpha 0.050000 zero_count 1 maxbuckets 1024 buckets 2 1 (0, 1) (7, 1)'),
+    (26, 'flags 0 count 3 alpha 0.050000 zero_count 1 maxbuckets 1024 buckets 2 1 (0, 1) (7, 1)');
+
+-- the message of the error an ordinary cast throws (NULL if there is none)
+CREATE FUNCTION parse_checks_error(p_value text) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+    s ddsketch;
+BEGIN
+    s := p_value::ddsketch;
+    RETURN NULL;
+EXCEPTION WHEN OTHERS THEN
+    RETURN SQLERRM;
+END;
+$$;
+
+-- Older releases have no soft errors (and no pg_input_is_valid), so there
+-- is nothing to test. Fall back to the thrown error there, to get the same
+-- output on all releases.
+SELECT current_setting('server_version_num')::int >= 160000 AS has_soft_errors \gset
+
+\if :has_soft_errors
+CREATE FUNCTION parse_checks_soft(p_value text, OUT valid boolean, OUT message text)
+LANGUAGE sql AS $$
+    SELECT pg_input_is_valid(p_value, 'ddsketch'),
+           (pg_input_error_info(p_value, 'ddsketch')).message;
+$$;
+\else
+CREATE FUNCTION parse_checks_soft(p_value text, OUT valid boolean, OUT message text)
+LANGUAGE sql AS $$
+    SELECT parse_checks_error(p_value) IS NULL, parse_checks_error(p_value);
+$$;
+\endif
+
+SELECT i.id, s.valid,
+       s.message IS NOT DISTINCT FROM parse_checks_error(i.v) AS same_as_cast,
+       s.message
+  FROM parse_checks_inputs i, LATERAL parse_checks_soft(i.v) s
+ ORDER BY i.id;
+
+DROP FUNCTION parse_checks_soft(text);
+DROP FUNCTION parse_checks_error(text);
+DROP TABLE parse_checks_inputs;

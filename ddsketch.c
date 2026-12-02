@@ -337,6 +337,22 @@ repalloc0(void *pointer, Size oldsize, Size size)
 }
 #endif
 
+#if PG_VERSION_NUM < 160000
+/*
+ * Soft error reporting (errsave/ereturn) was added in PostgreSQL 16. Older
+ * releases never ask an input function to save an error instead of throwing
+ * it, so always throw it there.
+ *
+ * XXX Backward compatibility
+ */
+#define ereturn(context, dummy_value, ...)  \
+	do { \
+		(void) (context); \
+		ereport(ERROR, __VA_ARGS__); \
+	} while (0)
+
+#endif  /* PG_VERSION_NUM < 160000 */
+
 /* basic checks on the ddsketch (proper sum of counts, ...) */
 static void
 AssertCheckDDSketch(ddsketch_t *sketch)
@@ -1054,14 +1070,24 @@ bucket_index_range(double alpha, int *min_index, int *max_index)
 	*max_index = ddsketch_map_index2(alpha, DBL_MAX / gamma);
 }
 
-static void
-check_bucket_index(int index, int min_index, int max_index)
+/*
+ * Check that a bucket index is in the range of valid indexes for the sketch
+ * (see bucket_index_range).
+ *
+ * The input function has to report this as a "soft" error (see ddsketch_in),
+ * so the error is reported through ereturn(). It's either thrown (always if
+ * there's no escontext), or saved into escontext and we return false.
+ */
+static bool
+check_bucket_index(int index, int min_index, int max_index, Node *escontext)
 {
 	if (index < min_index || index > max_index)
-		ereport(ERROR,
+		ereturn(escontext, false,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("bucket index %d is outside ddsketch indexable range [%d, %d]",
 						index, min_index, max_index)));
+
+	return true;
 }
 
 /*
@@ -2094,15 +2120,18 @@ ddsketch_union_double_increment(PG_FUNCTION_ARGS)
  * for the count, where the saturated value is a perfectly valid count, so we
  * can't detect it after the fact. Use strtoll/strtod, which do set errno.
  *
- * All of these advance the pointer past the parsed part on success, and never
- * return on failure.
+ * All of these advance the pointer past the parsed part and return true on
+ * success. On failure the error is reported through ereturn(), which either
+ * throws it (and so never returns), or - if the caller of the input function
+ * asked for a "soft" error, see ddsketch_in() - saves it into escontext, in
+ * which case these return false and the pointer is left where it was.
  */
 
 /*
  * Match a literal string, after skipping (optional) leading space.
  */
-static void
-parse_str(char **ptr, const char *value, bool space)
+static bool
+parse_str(char **ptr, const char *value, bool space, Node *escontext)
 {
 	char   *str = *ptr;
 	size_t	len = strlen(value);
@@ -2113,32 +2142,34 @@ parse_str(char **ptr, const char *value, bool space)
 		if (isspace((unsigned char) *str))
 			str++;
 		else
-			ereport(ERROR,
+			ereturn(escontext, false,
 					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 					 errmsg("failed to parse ddsketch value, missing space")));
 	}
 
 	/* at this point there must be no whitespace */
 	if (isspace((unsigned char) *str))
-		ereport(ERROR,
+		ereturn(escontext, false,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("failed to parse ddsketch value, unexpected space")));
 
 	/* the prefix should match our string */
 	if (strncmp(str, value, len) != 0)
-		ereport(ERROR,
+		ereturn(escontext, false,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("failed to parse ddsketch value, expected \"%s\"",
 						value)));
 
 	*ptr = str + len;
+
+	return true;
 }
 
 /*
  * Parse an int64 value, and make sure it's in range.
  */
-static int64
-parse_int64(char **ptr, const char *field)
+static bool
+parse_int64(char **ptr, const char *field, int64 *result, Node *escontext)
 {
 	char   *endptr;
 	int64	value;
@@ -2147,18 +2178,19 @@ parse_int64(char **ptr, const char *field)
 	value = strtoi64(*ptr, &endptr, 10);
 
 	if (endptr == *ptr)
-		ereport(ERROR,
+		ereturn(escontext, false,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("failed to parse %s of a ddsketch", field)));
 
 	if (errno == ERANGE)
-		ereport(ERROR,
+		ereturn(escontext, false,
 				(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
 				 errmsg("%s of a ddsketch is out of range for bigint", field)));
 
 	*ptr = endptr;
+	*result = value;
 
-	return value;
+	return true;
 }
 
 /*
@@ -2167,24 +2199,31 @@ parse_int64(char **ptr, const char *field)
  * Parse it as int64 first, so that we can range check it before narrowing it
  * down, instead of relying on an implementation-defined narrowing conversion.
  */
-static int32
-parse_int32(char **ptr, const char *field)
+static bool
+parse_int32(char **ptr, const char *field, int32 *result, Node *escontext)
 {
-	int64	value = parse_int64(ptr, field);
+	char   *str = *ptr;
+	int64	value;
+
+	if (!parse_int64(&str, field, &value, escontext))
+		return false;
 
 	if (value < PG_INT32_MIN || value > PG_INT32_MAX)
-		ereport(ERROR,
+		ereturn(escontext, false,
 				(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
 				 errmsg("%s of a ddsketch is out of range for integer", field)));
 
-	return (int32) value;
+	*ptr = str;
+	*result = (int32) value;
+
+	return true;
 }
 
 /*
  * Parse a double value, and make sure it's in range.
  */
-static double
-parse_double(char **ptr, const char *field)
+static bool
+parse_double(char **ptr, const char *field, double *result, Node *escontext)
 {
 	char   *endptr;
 	double	value;
@@ -2193,26 +2232,43 @@ parse_double(char **ptr, const char *field)
 	value = strtod(*ptr, &endptr);
 
 	if (endptr == *ptr)
-		ereport(ERROR,
+		ereturn(escontext, false,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("failed to parse %s of a ddsketch", field)));
 
 	/* ERANGE may also signal a nonzero subnormal, which we can store. */
 	if ((errno == ERANGE) && ((value == 0.0) || !isfinite(value)))
-		ereport(ERROR,
+		ereturn(escontext, false,
 				(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
 				 errmsg("%s of a ddsketch is out of range for double precision",
 						field)));
 
 	*ptr = endptr;
+	*result = value;
 
-	return value;
+	return true;
 }
 
+/*
+ * ddsketch_in
+ *      Parse the text representation of a ddsketch.
+ *
+ * Invalid input is reported as a "soft" error, i.e. through ereturn() and
+ * the context the function was called with. Usually there is none and the
+ * error is simply thrown. But a caller may ask for the error to be saved
+ * instead (PostgreSQL 16 and later) - that's how pg_input_is_valid() tests
+ * a value without failing, and how COPY skips malformed rows with ON_ERROR.
+ * The function then has to return, and the result does not matter.
+ *
+ * So no error caused by the input may be reported by a plain ereport() here
+ * (or in the parse_ functions and check_bucket_index), that would defeat the
+ * purpose.
+ */
 Datum
 ddsketch_in(PG_FUNCTION_ARGS)
 {
 	char	   *str = PG_GETARG_CSTRING(0);
+	Node	   *escontext = fcinfo->context;
 	ddsketch_t  *sketch = NULL;
 	size_t		slen;
 
@@ -2221,9 +2277,9 @@ ddsketch_in(PG_FUNCTION_ARGS)
 	int64		count;
 	int64		zero_count;
 	double		alpha;
-	int			maxbuckets;
-	int			nbuckets;
-	int			nbuckets_negative;
+	int32		maxbuckets;
+	int32		nbuckets;
+	int32		nbuckets_negative;
 	int			min_index;
 	int			max_index;
 	char	   *ptr;
@@ -2231,78 +2287,84 @@ ddsketch_in(PG_FUNCTION_ARGS)
 	slen = strlen(str);
 	ptr = str;
 
-	parse_str(&ptr, "flags", false);
-	flags = parse_int32(&ptr, "flags");
+	if (!parse_str(&ptr, "flags", false, escontext) ||
+		!parse_int32(&ptr, "flags", &flags, escontext))
+		PG_RETURN_NULL();
 
-	parse_str(&ptr, "count", true);
-	count = parse_int64(&ptr, "count");
+	if (!parse_str(&ptr, "count", true, escontext) ||
+		!parse_int64(&ptr, "count", &count, escontext))
+		PG_RETURN_NULL();
 
-	parse_str(&ptr, "alpha", true);
-	alpha = parse_double(&ptr, "alpha");
+	if (!parse_str(&ptr, "alpha", true, escontext) ||
+		!parse_double(&ptr, "alpha", &alpha, escontext))
+		PG_RETURN_NULL();
 
-	parse_str(&ptr, "zero_count", true);
-	zero_count = parse_int64(&ptr, "zero_count");
+	if (!parse_str(&ptr, "zero_count", true, escontext) ||
+		!parse_int64(&ptr, "zero_count", &zero_count, escontext))
+		PG_RETURN_NULL();
 
-	parse_str(&ptr, "maxbuckets", true);
-	maxbuckets = parse_int32(&ptr, "maxbuckets");
+	if (!parse_str(&ptr, "maxbuckets", true, escontext) ||
+		!parse_int32(&ptr, "maxbuckets", &maxbuckets, escontext))
+		PG_RETURN_NULL();
 
-	parse_str(&ptr, "buckets", true);
-	nbuckets = parse_int32(&ptr, "buckets");
-	nbuckets_negative = parse_int32(&ptr, "negative buckets");
+	if (!parse_str(&ptr, "buckets", true, escontext) ||
+		!parse_int32(&ptr, "buckets", &nbuckets, escontext) ||
+		!parse_int32(&ptr, "negative buckets", &nbuckets_negative, escontext))
+		PG_RETURN_NULL();
 
 	if (flags != SKETCH_DEFAULT_FLAGS)
-		ereport(ERROR,
+		ereturn(escontext, (Datum) 0,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("invalid sketch flags %d", flags)));
 
 	if (!((alpha >= MIN_SKETCH_ALPHA) && (alpha <= MAX_SKETCH_ALPHA)))
-		ereport(ERROR,
+		ereturn(escontext, (Datum) 0,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("alpha for ddsketch (%f) must be in [%f, %f]",
 						alpha, MIN_SKETCH_ALPHA, MAX_SKETCH_ALPHA)));
 
 	if ((maxbuckets < MIN_SKETCH_BUCKETS) || (maxbuckets > MAX_SKETCH_BUCKETS))
-		ereport(ERROR,
+		ereturn(escontext, (Datum) 0,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("number of buckets (%d) for ddsketch must be in [%d, %d]",
 						maxbuckets, MIN_SKETCH_BUCKETS, MAX_SKETCH_BUCKETS)));
 
 	if (nbuckets < 0)
-		ereport(ERROR,
+		ereturn(escontext, (Datum) 0,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("number of buckets (%d) for ddsketch must be positive",
 						nbuckets)));
 
 	if (nbuckets_negative < 0)
-		ereport(ERROR,
+		ereturn(escontext, (Datum) 0,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("number of negative buckets (%d) for ddsketch must not be negative",
 						nbuckets_negative)));
 
 	if (nbuckets_negative > nbuckets)
-		ereport(ERROR,
+		ereturn(escontext, (Datum) 0,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("number of negative buckets (%d) for ddsketch must not exceed nbuckets (%d)",
 						nbuckets_negative, nbuckets)));
 
 	if (nbuckets > maxbuckets)
-		ereport(ERROR,
+		ereturn(escontext, (Datum) 0,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("number of buckets (%d) for ddsketch must not exceed maxbuckets (%d)",
 						nbuckets, maxbuckets)));
 
 	if (count <= 0)
-		ereport(ERROR,
+		ereturn(escontext, (Datum) 0,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("count value for the ddsketch must be positive")));
 
 	if (zero_count < 0)
-		ereport(ERROR,
+		ereturn(escontext, (Datum) 0,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("zero_count value for the ddsketch must be positive")));
 
 	if (count < zero_count)
-		ereport(ERROR,
+		ereturn(escontext, (Datum) 0,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("zero_count value for the ddsketch must not exceed count")));
 
@@ -2317,22 +2379,26 @@ ddsketch_in(PG_FUNCTION_ARGS)
 	nbuckets = 0;
 	for (int i = 0; i < sketch->nbuckets; i++)
 	{
-		int		index;
+		int32	index;
 		int64	bucket_count;
 
 		CHECK_FOR_INTERRUPTS();
 
-		parse_str(&ptr, "(", true);
-		index = parse_int32(&ptr, "index");
-		parse_str(&ptr, ", ", false);
-		bucket_count = parse_int64(&ptr, "bucket count");
-		parse_str(&ptr, ")", false);
+		if (!parse_str(&ptr, "(", true, escontext) ||
+			!parse_int32(&ptr, "index", &index, escontext) ||
+			!parse_str(&ptr, ", ", false, escontext) ||
+			!parse_int64(&ptr, "bucket count", &bucket_count, escontext) ||
+			!parse_str(&ptr, ")", false, escontext))
+			PG_RETURN_NULL();
 
-		check_bucket_index(index, min_index, max_index);
+		if (!check_bucket_index(index, min_index, max_index, escontext))
+			PG_RETURN_NULL();
 
 		/* we've parsed a bucket, but we have too many already */
 		if (nbuckets >= sketch->nbuckets)
-			elog(ERROR, "too many buckets parsed");
+			ereturn(escontext, (Datum) 0,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("too many buckets parsed")));
 
 		/*
 		 * Basic checks that the indexes are decreasing in the negative part
@@ -2342,7 +2408,7 @@ ddsketch_in(PG_FUNCTION_ARGS)
 		{
 			/* negative store - descending index values */
 			if (sketch->buckets[nbuckets - 1].index <= index)
-				ereport(ERROR,
+				ereturn(escontext, (Datum) 0,
 						(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 						 errmsg("invalid sketch - ascending indexes in the negative part")));
 		}
@@ -2350,14 +2416,14 @@ ddsketch_in(PG_FUNCTION_ARGS)
 		{
 			/* positive store - ascending index values */
 			if (sketch->buckets[nbuckets - 1].index >= index)
-				ereport(ERROR,
+				ereturn(escontext, (Datum) 0,
 						(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 						 errmsg("invalid sketch - descending indexes in the positive part")));
 		}
 
 		/* we don't include empty buckets */
 		if (bucket_count <= 0)
-			ereport(ERROR,
+			ereturn(escontext, (Datum) 0,
 					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 					 errmsg("count value for all indexes in a ddsketch must be positive")));
 
@@ -2373,7 +2439,7 @@ ddsketch_in(PG_FUNCTION_ARGS)
 		 * still cause an issue.
 		 */
 		if (pg_add_s64_overflow(count, bucket_count, &count))
-			ereport(ERROR,
+			ereturn(escontext, (Datum) 0,
 					(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
 					 errmsg("ddsketch count overflow")));
 
@@ -2387,13 +2453,13 @@ ddsketch_in(PG_FUNCTION_ARGS)
 	 * don't get all the expected buckets (nbuckets too high).
 	 */
 	if (ptr < str + slen)
-		ereport(ERROR,
+		ereturn(escontext, (Datum) 0,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("input ddsketch value too long")));
 
 	/* Did we parse exactly the expected number of buckets? */
 	if (nbuckets != sketch->nbuckets)
-		ereport(ERROR,
+		ereturn(escontext, (Datum) 0,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("parsed invalid number of buckets (%d != %d)",
 						nbuckets, sketch->nbuckets)));
@@ -2406,7 +2472,7 @@ ddsketch_in(PG_FUNCTION_ARGS)
 
 	/* Did we get buckets matching the header? */
 	if (count != sketch->count)
-		ereport(ERROR,
+		ereturn(escontext, (Datum) 0,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("total count (" INT64_FORMAT ") does not match buckets (" INT64_FORMAT ")",
 						sketch->count, count)));
@@ -2549,7 +2615,9 @@ ddsketch_recv(PG_FUNCTION_ARGS)
 		sketch->buckets[i].index = pq_getmsgint(buf, sizeof(int32));
 		sketch->buckets[i].count = pq_getmsgint64(buf);
 
-		check_bucket_index(sketch->buckets[i].index, min_index, max_index);
+		/* there's no escontext, so an invalid index is thrown as an error */
+		(void) check_bucket_index(sketch->buckets[i].index, min_index, max_index,
+								  NULL);
 
 		/*
 		 * track the total count so that we can check later
