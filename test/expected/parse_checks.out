@@ -320,12 +320,12 @@ SELECT i.id, s.valid,
   9 | f     | t            | invalid sketch flags 1
  10 | f     | t            | alpha for ddsketch (0.500000) must be in [0.000100, 0.100000]
  11 | f     | t            | number of buckets (8) for ddsketch must be in [16, 32768]
- 12 | f     | t            | number of buckets (-1) for ddsketch must be positive
+ 12 | f     | t            | number of buckets (-1) for ddsketch must not be negative
  13 | f     | t            | number of negative buckets (-1) for ddsketch must not be negative
  14 | f     | t            | number of negative buckets (3) for ddsketch must not exceed nbuckets (2)
  15 | f     | t            | number of buckets (17) for ddsketch must not exceed maxbuckets (16)
  16 | f     | t            | count value for the ddsketch must be positive
- 17 | f     | t            | zero_count value for the ddsketch must be positive
+ 17 | f     | t            | zero_count value for the ddsketch must not be negative
  18 | f     | t            | zero_count value for the ddsketch must not exceed count
  19 | f     | t            | bucket index 3538 is outside ddsketch indexable range [-3529, 3537]
  20 | f     | t            | invalid sketch - ascending indexes in the negative part

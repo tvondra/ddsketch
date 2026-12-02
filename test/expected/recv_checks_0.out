@@ -207,7 +207,7 @@ ERROR:  number of buckets (32769) for ddsketch must be in [16, 32768]
 -- invalid number of buckets
 SELECT recv_checks_load(recv_checks_header(0, 3, 1, 0.05, 1024, -1, 1) ||
                         recv_checks_bucket(0, 1) || recv_checks_bucket(7, 1));
-ERROR:  number of buckets (-1) for ddsketch must be positive
+ERROR:  number of buckets (-1) for ddsketch must not be negative
 SELECT recv_checks_load(recv_checks_header(0, 3, 1, 0.05, 1024, 2, -1) ||
                         recv_checks_bucket(0, 1) || recv_checks_bucket(7, 1));
 ERROR:  number of negative buckets (-1) for ddsketch must not be negative
@@ -231,7 +231,7 @@ SELECT recv_checks_load(recv_checks_header(0, -1, 1, 0.05, 1024, 2, 1) ||
 ERROR:  count value for the ddsketch must be positive
 SELECT recv_checks_load(recv_checks_header(0, 3, -1, 0.05, 1024, 2, 1) ||
                         recv_checks_bucket(0, 1) || recv_checks_bucket(7, 1));
-ERROR:  zero_count value for the ddsketch must be positive
+ERROR:  zero_count value for the ddsketch must not be negative
 SELECT recv_checks_load(recv_checks_header(0, 3, 4, 0.05, 1024, 2, 1) ||
                         recv_checks_bucket(0, 1) || recv_checks_bucket(7, 1));
 ERROR:  zero_count value for the ddsketch must not exceed count

@@ -2332,7 +2332,7 @@ ddsketch_in(PG_FUNCTION_ARGS)
 	if (nbuckets < 0)
 		ereturn(escontext, (Datum) 0,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("number of buckets (%d) for ddsketch must be positive",
+				 errmsg("number of buckets (%d) for ddsketch must not be negative",
 						nbuckets)));
 
 	if (nbuckets_negative < 0)
@@ -2361,7 +2361,7 @@ ddsketch_in(PG_FUNCTION_ARGS)
 	if (zero_count < 0)
 		ereturn(escontext, (Datum) 0,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("zero_count value for the ddsketch must be positive")));
+				 errmsg("zero_count value for the ddsketch must not be negative")));
 
 	if (count < zero_count)
 		ereturn(escontext, (Datum) 0,
@@ -2560,7 +2560,7 @@ ddsketch_recv(PG_FUNCTION_ARGS)
 	if (nbuckets < 0)
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("number of buckets (%d) for ddsketch must be positive",
+				 errmsg("number of buckets (%d) for ddsketch must not be negative",
 						nbuckets)));
 
 	if (nbuckets_negative < 0)
@@ -2589,7 +2589,7 @@ ddsketch_recv(PG_FUNCTION_ARGS)
 	if (zero_count < 0)
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("zero_count value for the ddsketch must be positive")));
+				 errmsg("zero_count value for the ddsketch must not be negative")));
 
 	if (count < zero_count)
 		ereport(ERROR,
