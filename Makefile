@@ -1,9 +1,14 @@
-# The version the distribution archive and the release notes are built for.
-EXTENSION    = $(shell grep -m 1 '"name":' META.json | \
+# The name of the extension, and the version the distribution archive and
+# the release notes are built for, are read from META.json.
+#
+# The file is in the source directory, which is not the current directory in
+# a VPATH build. PGXS sets $(srcdir) when it's included (below), which is fine
+# because the variables are not expanded until then.
+EXTENSION    = $(shell grep -m 1 '"name":' $(srcdir)/META.json | \
                sed -e 's/[[:space:]]*"name":[[:space:]]*"\([^"]*\)",/\1/')
-EXTVERSION   = $(shell grep -m 1 '[[:space:]]\{8\}"version":' META.json | \
+EXTVERSION   = $(shell grep -m 1 '[[:space:]]\{8\}"version":' $(srcdir)/META.json | \
                sed -e 's/[[:space:]]*"version":[[:space:]]*"\([^"]*\)",\{0,1\}/\1/')
-DISTVERSION  = $(shell grep -m 1 '[[:space:]]\{3\}"version":' META.json | \
+DISTVERSION  = $(shell grep -m 1 '[[:space:]]\{3\}"version":' $(srcdir)/META.json | \
                sed -e 's/[[:space:]]*"version":[[:space:]]*"\([^"]*\)",\{0,1\}/\1/')
 
 MODULE_big = ddsketch
@@ -12,7 +17,7 @@ OBJS = ddsketch.o
 DATA = sql/ddsketch--2.0.0-dev.sql
 
 REGRESS      = --schedule=$(srcdir)/test/parallel_schedule
-REGRESS_OPTS = --inputdir=test
+REGRESS_OPTS = --inputdir=$(srcdir)/test
 
 PG_CONFIG = pg_config
 PGXS := $(shell $(PG_CONFIG) --pgxs)
