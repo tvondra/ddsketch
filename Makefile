@@ -6,8 +6,6 @@
 # because the variables are not expanded until then.
 EXTENSION    = $(shell grep -m 1 '"name":' $(srcdir)/META.json | \
                sed -e 's/[[:space:]]*"name":[[:space:]]*"\([^"]*\)",/\1/')
-EXTVERSION   = $(shell grep -m 1 '[[:space:]]\{8\}"version":' $(srcdir)/META.json | \
-               sed -e 's/[[:space:]]*"version":[[:space:]]*"\([^"]*\)",\{0,1\}/\1/')
 DISTVERSION  = $(shell grep -m 1 '[[:space:]]\{3\}"version":' $(srcdir)/META.json | \
                sed -e 's/[[:space:]]*"version":[[:space:]]*"\([^"]*\)",\{0,1\}/\1/')
 
