@@ -39,10 +39,10 @@ ANALYZE src_data;
 EXPLAIN (COSTS OFF) SELECT ddsketch(v, 0.05, 1024) FROM src_data;
 SELECT ddsketch(v, 0.05, 1024) FROM src_data;
 
-EXPLAIN (COSTS OFF) SELECT ddsketch(v, 0.05, 1024) FROM src_data;
+EXPLAIN (COSTS OFF) SELECT trunc_value(ddsketch_percentile(ddsketch(v, 0.05, 1024), 0.9)) FROM src_data;
 SELECT trunc_value(ddsketch_percentile(ddsketch(v, 0.05, 1024), 0.9)) FROM src_data;
 
-EXPLAIN (COSTS OFF) SELECT ddsketch(v, 0.05, 1024) FROM src_data;
+EXPLAIN (COSTS OFF) SELECT ddsketch_percentile_of(ddsketch(v, 0.05, 1024), 0.9) FROM src_data;
 SELECT ddsketch_percentile_of(ddsketch(v, 0.05, 1024), 0.9) FROM src_data;
 
 -- without  parallelism

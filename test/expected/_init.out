@@ -122,7 +122,7 @@ $$ LANGUAGE plpgsql;
 -- functions to round double precision values (and arrays of)
 CREATE OR REPLACE FUNCTION trunc_value(v double precision, s integer = 12) RETURNS text AS $$
 SELECT substring(v::text, 1, s);
-$$ LANGUAGE sql;
+$$ LANGUAGE sql PARALLEL SAFE;
 CREATE OR REPLACE FUNCTION trunc_value(v double precision[], s integer = 12) RETURNS text[] AS $$
 SELECT array_agg(trunc_value(v, s)) FROM unnest(v) v;
-$$ LANGUAGE sql;
+$$ LANGUAGE sql PARALLEL SAFE;
