@@ -14,17 +14,22 @@ accumulation of quantiles, as described in a paper [1]
     Proceedings of the VLDB Endowment, Vol. 12, No. 12, ISSN 2150-8097
     DOI: https://doi.org/10.14778/3352063.3352135
 
-The algorithm is very friendly to parallel programs, fully mergeable, etc.
-A second paper published in 2020 introduces a variant of the sketch, using
-a more elaborate procedure when collapsing buckets
+DDSketch is fully mergeable, so it works well with parallel aggregation.
+The paper describes how to limit memory by collapsing buckets.
+[Proposition 2.6](https://arxiv.org/html/1908.10693v1#S2.SS1) gives a
+sufficient condition for a particular quantile to retain the requested
+relative accuracy after a collapse.
+
+A second paper introduces a variant that collapses buckets uniformly:
 
     UDDSketch: Accurate Tracking of Quantiles in Data Streams; Italo
     Epicoco, Catiuscia Melle, Massimo Cafaro, Marco Pulimeno, Giuseppe
     Morleo; https://arxiv.org/abs/2004.08604
 
-This allows providing formal accuracy guarantees even for sketches with
-collapsed buckets, which is not possible for ddsketch. This extension
-implements neither procedure: it never collapses buckets (see Notes).
+UDDSketch provides a relative-error bound over the full range of quantiles
+for arbitrary input distributions, but the bound can grow with each collapse.
+This extension uses neither collapse policy. It reports an error if the
+sketch runs out of buckets (see [Accuracy](#accuracy)).
 
 
 ## Contents
