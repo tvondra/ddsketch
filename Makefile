@@ -36,11 +36,13 @@ uninstall-stale:
 	rm -f '$(DESTDIR)$(datadir)/extension/$(EXTENSION).control' \
 		'$(DESTDIR)$(datadir)/extension/$(EXTENSION)--'*.sql
 
+.PHONY: dist
 dist:
-	git archive --format zip --prefix=$(EXTENSION)-$(DISTVERSION)/ -o $(EXTENSION)-$(DISTVERSION).zip HEAD
+	git -C "$(srcdir)" archive --format zip --prefix=$(EXTENSION)-$(DISTVERSION)/ \
+		-o "$(CURDIR)/$(EXTENSION)-$(DISTVERSION).zip" HEAD
 
 # Always generate the file, so that it matches the release selected by
 # META.json (it's not tracked, but may be left over from an earlier build).
 .PHONY: latest-changes.md
-latest-changes.md: Changes META.json
-	perl -e 'while (<>) {last if /^(v?\Q${DISTVERSION}\E)/; } print "Changes for v${DISTVERSION}:\n"; while (<>) { last if /^\s*$$/; s/^\s+//; print }' Changes > $@
+latest-changes.md: $(srcdir)/Changes $(srcdir)/META.json
+	perl -e 'while (<>) {last if /^(v?\Q${DISTVERSION}\E)/; } print "Changes for v${DISTVERSION}:\n"; while (<>) { last if /^\s*$$/; s/^\s+//; print }' "$<" > $@
