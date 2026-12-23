@@ -289,9 +289,16 @@ bounds before rounding to ranks. With ten observations the same bounds
 keep ranks 1 through 9: `0.9` is represented by a number slightly greater
 than nine tenths, so the upper rank rounds up to 10.
 
-If the sum of the selected values does not fit into `double precision`,
-`ddsketch_sum` fails with an error (just like the built-in `sum`). This
-does not affect `ddsketch_avg`, the average always fits.
+The sketch stores bucket counts, not the original values. The functions
+assume a uniform distribution within each bucket. If a trim boundary cuts
+through a bucket, they interpolate the retained part of its range. Each
+bucket contributes the midpoint of its retained range times the number of
+observations kept. The zero bucket contributes to the count but not the sum.
+
+`ddsketch_sum` raises an error if the **estimated** sum overflows
+`double precision`. This can happen even if the sum of the original values
+fits, and vice versa. `ddsketch_avg` can still return an estimate when
+`ddsketch_sum` overflows.
 
 
 ## Installation
