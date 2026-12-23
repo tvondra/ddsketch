@@ -1,5 +1,21 @@
 Revision history for PostgreSQL extension ddsketch.
 
+2.0.0-dev
+    - Rework the interface to match postgresql-hll (incompatible with 1.x).
+    - Keep only aggregates building a sketch, calculate results by functions.
+    - Replace ddsketch_sketch_sum/avg with functions ddsketch_sum/avg.
+    - Make alpha optional when adding values to an existing sketch.
+    - Remove the "p_" prefix from parameter names.
+    - Change the alignment and storage of the ddsketch data type.
+    - Don't provide an update from 1.x, migrate the sketches (see README).
+    - Require PostgreSQL 11 or newer, add testing for PG 18 to CI.
+    - Make the text output of a sketch round-trip exactly.
+    - Validate sketches in the input functions, report soft errors.
+    - Reject NaN, infinity and values outside the supported range.
+    - Check that the sketches are compatible when merging them.
+    - Keep trimmed sums and averages of same-sign values within alpha.
+    - Fix many bugs in merging sketches, percentiles and trimmed aggregates.
+
 1.0.1
     - Add testing for PG 16 and 17 to CI.
     - Fix incorrect use of Datum conversion macro.
