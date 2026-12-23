@@ -24,12 +24,12 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- export in text and binary formats
-COPY ddsketch_src TO '/tmp/ddsketch_copy_text.out';
-COPY ddsketch_src TO '/tmp/ddsketch_copy_binary.out' WITH (FORMAT BINARY);
+\copy ddsketch_src TO 'ddsketch.txt'
+\copy ddsketch_src TO 'ddsketch.bin' WITH (FORMAT BINARY)
 
 -- import in text and binary formats
-COPY ddsketch_dst FROM '/tmp/ddsketch_copy_text.out';
-COPY ddsketch_dst FROM '/tmp/ddsketch_copy_binary.out' WITH (FORMAT BINARY);
+\copy ddsketch_dst FROM 'ddsketch.txt'
+\copy ddsketch_dst FROM 'ddsketch.bin' WITH (FORMAT BINARY)
 
 -- all imported values have to match the source
 SELECT

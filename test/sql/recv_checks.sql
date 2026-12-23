@@ -44,18 +44,22 @@ RETURNS bytea AS $$
          WITH ORDINALITY AS s(i, n)
 $$ LANGUAGE sql;
 
--- write the binary value into a file, load it back through a binary COPY
--- (i.e. using the receive function), and return the sketch as text
+-- Feed one row to binary COPY without a server-side file. The function
+-- runs on the server, so it can't use psql's \copy.
 CREATE FUNCTION recv_checks_load(p_value bytea)
 RETURNS text AS $$
 DECLARE
+  v_copy bytea;
   v_sketch text;
 BEGIN
-  EXECUTE format('COPY (SELECT %L::bytea) TO %L WITH (FORMAT binary)',
-                 p_value, '/tmp/ddsketch_recv_checks.bin');
+  -- COPY signature, flags, extension length, one single-field row and EOF.
+  v_copy := 'PGCOPY\012\377\015\012\000'::bytea || int4send(0) || int4send(0) ||
+            int2send(1::smallint) || int4send(length(p_value)) || p_value ||
+            int2send(-1::smallint);
 
   DELETE FROM recv_checks_dst;
-  COPY recv_checks_dst FROM '/tmp/ddsketch_recv_checks.bin' WITH (FORMAT binary);
+  EXECUTE format('COPY recv_checks_dst FROM PROGRAM %L WITH (FORMAT binary)',
+                 format('echo %L | base64 -d', encode(v_copy, 'base64')));
 
   SELECT s::text INTO v_sketch FROM recv_checks_dst;
   RETURN v_sketch;

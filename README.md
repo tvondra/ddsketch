@@ -342,7 +342,10 @@ running server with the extension installed (the server is specified by
 the usual libpq environment variables, e.g. `PGHOST` and `PGPORT`). The
 tests have to connect as a superuser, and require the `lower_quantile`
 extension (e.g. `pgxn install lower_quantile`), which calculates exact
-results for comparison.
+results for comparison. The test launcher uses `sh` and `mktemp -d` on
+the client to run each `psql` session in a private directory. It removes
+the COPY files and the directory when `psql` exits. The binary input
+test uses `base64 -d` on the server to feed COPY without a file.
 
 
 ## Functions

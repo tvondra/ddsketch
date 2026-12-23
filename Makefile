@@ -15,7 +15,7 @@ OBJS = ddsketch.o
 DATA = sql/ddsketch--2.0.0-dev.sql
 
 REGRESS      = --schedule=$(srcdir)/test/parallel_schedule
-REGRESS_OPTS = --inputdir=$(srcdir)/test
+REGRESS_OPTS = --inputdir=$(srcdir)/test --launcher='sh $(srcdir)/test/isolated-psql.sh'
 
 PG_CONFIG = pg_config
 PGXS := $(shell $(PG_CONFIG) --pgxs)
