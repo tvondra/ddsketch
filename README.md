@@ -278,9 +278,16 @@ bounds, the functions estimate the sum and average of all values. A single
 bound may be specified using named notation, e.g.
 `ddsketch_avg(d, high => 0.9)`.
 
+For `low < high`, the functions keep the zero-based ranks in
+`[floor(n * low), ceil(n * high))` in sorted order, where `n` is the total
+number of observations including repetitions. The upper rank is excluded.
 Equal bounds select no observations, so both functions return `NULL`.
-For a nonempty interval, the lower rank is rounded down and the upper
-rank is rounded up to whole observations.
+
+For example, `low = 0.1` and `high = 0.9` keep all nine observations in a
+sample of nine. The products use the exact values of the `double precision`
+bounds before rounding to ranks. With ten observations the same bounds
+keep ranks 1 through 9: `0.9` is represented by a number slightly greater
+than nine tenths, so the upper rank rounds up to 10.
 
 If the sum of the selected values does not fit into `double precision`,
 `ddsketch_sum` fails with an error (just like the built-in `sum`). This
@@ -534,10 +541,8 @@ SELECT ddsketch_count(d) FROM (
 
 ### `ddsketch_avg(sketch, low, high)`
 
-Computes trimmed average of values, discarding values at the low and high end.
-The `low` and `high` values specify which part of the sample should be
-included in the result, so e.g. `low = 0.1` and `high = 0.9` means 10% low
-and high values will be discarded.
+Estimates the average of the observations selected by rank as described
+in [Trimmed statistics](#trimmed-statistics).
 
 #### Synopsis
 
@@ -550,8 +555,8 @@ SELECT ddsketch_avg(d, 0.1, 0.9) FROM (
 #### Parameters
 
 - `sketch` (`ddsketch`) - sketch to process
-- `low` (`double precision`) - low threshold percentile (values below are discarded), 0.0 by default
-- `high` (`double precision`) - high threshold percentile (values above are discarded), 1.0 by default
+- `low` (`double precision`) - lower fraction, 0.0 by default
+- `high` (`double precision`) - upper fraction, 1.0 by default
 
 #### Return value
 
@@ -560,10 +565,8 @@ SELECT ddsketch_avg(d, 0.1, 0.9) FROM (
 
 ### `ddsketch_sum(sketch, low, high)`
 
-Calculates trimmed sum from a single sketch, without aggregation. The `low`
-and `high` values specify which part of the sample should be included in the
-result, so e.g. `low = 0.1` and `high = 0.9` means 10% low and high values
-will be discarded.
+Estimates the sum of the observations selected by rank as described
+in [Trimmed statistics](#trimmed-statistics).
 
 #### Synopsis
 
@@ -576,8 +579,8 @@ SELECT ddsketch_sum(
 #### Parameters
 
 - `sketch` (`ddsketch`) - sketch to process
-- `low` (`double precision`) - low threshold percentile (values below are discarded), 0.0 by default
-- `high` (`double precision`) - high threshold percentile (values above are discarded), 1.0 by default
+- `low` (`double precision`) - lower fraction, 0.0 by default
+- `high` (`double precision`) - upper fraction, 1.0 by default
 
 #### Return value
 
