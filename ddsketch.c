@@ -2282,6 +2282,7 @@ ddsketch_in(PG_FUNCTION_ARGS)
 	int32		nbuckets_negative;
 	int			min_index;
 	int			max_index;
+	int			i;
 	char	   *ptr;
 
 	slen = strlen(str);
@@ -2377,7 +2378,7 @@ ddsketch_in(PG_FUNCTION_ARGS)
 	count = zero_count;
 
 	nbuckets = 0;
-	for (int i = 0; i < sketch->nbuckets; i++)
+	for (i = 0; i < sketch->nbuckets; i++)
 	{
 		int32	index;
 		int64	bucket_count;
