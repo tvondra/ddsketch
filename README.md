@@ -610,11 +610,13 @@ UPDATE p SET d = ddsketch_add(d, random());
 
 Adds a value with an explicit number of occurrences.
 
-The count has to be a `bigint`. For an `integer` argument (e.g. a plain
-literal like `100`), PostgreSQL picks the overload with `alpha` instead,
-so `ddsketch_add(d, 2.0, 100)` adds the value only once (or fails, if `d`
-is NULL). Use a cast, as in the synopsis, or named notation
-(`count => 100`).
+When optional arguments are omitted, the third positional argument can
+match either `count` or `alpha`. For example, PostgreSQL interprets the
+integer literal `100` in `ddsketch_add(d, 2.0, 100)` as `alpha`, so the
+call adds just one value to an existing sketch (and fails if `d` is NULL).
+Use `100::bigint` or `count => 100` to specify the count unambiguously.
+With all five arguments, `ddsketch_add(d, 2, 100, 0.05, 16)` adds 100
+occurrences without a cast.
 
 #### Synopsis
 
