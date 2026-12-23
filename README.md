@@ -598,10 +598,12 @@ SELECT ddsketch_sum(
 
 Performs incremental update of the sketch by adding a single value.
 
-If `sketch` is NULL, a new sketch is created using `alpha` and
-`max_buckets`. Otherwise both parameters are ignored (and not validated),
-and the sketch keeps its own accuracy and capacity. The same applies to
-the other `ddsketch_add` variants.
+All `ddsketch_add` variants return `sketch` unchanged if the value or array
+to add is NULL. If `sketch` is also NULL, the result is NULL.
+
+For a non-NULL value or array, a NULL `sketch` requires both `alpha` and
+`max_buckets` to create a new sketch. An existing sketch keeps its own
+accuracy and capacity; both parameters are ignored and not validated.
 
 #### Synopsis
 
@@ -623,7 +625,8 @@ UPDATE p SET d = ddsketch_add(d, random());
 
 ### `ddsketch_add(sketch, value, count, alpha, max_buckets)`
 
-Adds a value with an explicit number of occurrences.
+Adds a value with an explicit number of occurrences. A NULL `value` leaves
+`sketch` unchanged.
 
 When optional arguments are omitted, the third positional argument can
 match either `count` or `alpha`. For example, PostgreSQL interprets the
@@ -654,7 +657,8 @@ UPDATE p SET d = ddsketch_add(d, 2.0, 100::bigint);
 
 ### `ddsketch_add(sketch, values, alpha, max_buckets)`
 
-Performs incremental update of the sketch by adding values from an array.
+Adds the values from an array. A NULL array leaves `sketch` unchanged,
+but a NULL element in an array is an error.
 
 #### Synopsis
 
