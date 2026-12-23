@@ -118,9 +118,9 @@ transparent compression, which may reduce the on-disk size.
 
 The extension also provides a `ddsketch` data type, which makes it possible
 to precompute sketches for subsets of data, and then quickly combine those
-"partial" sketches into a sketch representing the whole data set. Those
-prebuilt sketches should be much smaller compared to the original data set,
-allowing significantly faster response times.
+"partial" sketches into a sketch representing the whole data set. When
+many values share each bucket, the prebuilt sketches can be much smaller
+than the original data set and faster to query.
 
 To compute the `ddsketch` use `ddsketch` aggregate function. The sketches can
 then be stored on disk and later summarized using the `ddsketch_percentile`
@@ -186,15 +186,11 @@ SELECT a, ddsketch_percentile(ddsketch(c, 0.05, 1024), 0.95) FROM t GROUP BY a O
 Time: 893.538 ms
 ~~~
 
-This shows how much more efficient the ddsketch estimate is compared to the
-exact query with `percentile_cont` (the difference would increase for larger
-data sets, due to increased overhead for spilling to disk).
-
-It also shows how effective the pre-aggregation can be. There are ~2600 rows
-in table `p` so with 3112kB disk space that's ~1.2kB per row, each representing
-about 4000 values. With 8B per value, that's ~32kB, i.e. a compression ratio
-of 25:1. As the sketch size is not tied to the number of items, this will
-only improve for larger data set.
+In this example, table `p` has ~2600 rows in 3112kB, or ~1.2kB per row.
+Each row represents about 4000 values, or ~32kB at 8B per value, giving
+a compression ratio of about 25:1. Adding observations to existing buckets
+does not increase the uncompressed sketch size, but filling new buckets
+can reduce the compression ratio.
 
 Pre-aggregation trades the cost of maintaining sketches for less data to
 scan at query time. Storage and runtime savings depend on the number of
