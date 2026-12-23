@@ -15,11 +15,19 @@ OBJS = ddsketch.o
 DATA = sql/ddsketch--2.0.0-dev.sql
 
 REGRESS      = --schedule=$(srcdir)/test/parallel_schedule
-REGRESS_OPTS = --inputdir=$(srcdir)/test --launcher='sh $(srcdir)/test/isolated-psql.sh'
+REGRESS_OPTS = --inputdir=$(srcdir)/test
 
 PG_CONFIG = pg_config
 PGXS := $(shell $(PG_CONFIG) --pgxs)
 include $(PGXS)
+
+# Keep copy.sql's files out of the build directory even when REGRESS_OPTS
+# is set on the command line, replacing the default above.
+#
+# Prepend the launcher so a user-supplied --launcher still takes precedence
+# (pg_regress uses the last one). To retain isolation with a custom launcher,
+# use e.g. --launcher='sh test/isolated-psql.sh valgrind'.
+override REGRESS_OPTS := --launcher='sh $(srcdir)/test/isolated-psql.sh' $(REGRESS_OPTS)
 
 # The PGXS "uninstall" target only removes the files currently listed in DATA,
 # so scripts installed by an older build (e.g. upgrade scripts that were since
