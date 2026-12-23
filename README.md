@@ -280,10 +280,10 @@ number of observations including repetitions. The upper rank is excluded.
 Equal bounds select no observations, so both functions return `NULL`.
 
 For example, `low = 0.1` and `high = 0.9` keep all nine observations in a
-sample of nine. The products use the exact values of the `double precision`
-bounds before rounding to ranks. With ten observations the same bounds
-keep ranks 1 through 9: `0.9` is represented by a number slightly greater
-than nine tenths, so the upper rank rounds up to 10.
+sample of nine. With ten observations the same bounds keep ranks 1 through
+8. Neither bound has an exact `double precision` representation, but the
+products `10 * 0.1` and `10 * 0.9` are calculated in `double precision`
+too, and round to exactly 1 and 9.
 
 The sketch stores bucket counts, not the original values. The functions
 assume a uniform distribution within each bucket. If a trim boundary cuts
