@@ -1446,8 +1446,7 @@ ddsketch_add_sketch(PG_FUNCTION_ARGS)
 }
 
 /*
- * Compute percentile from a ddsketch. Final function for ddsketch aggregate
- * with a single percentile.
+ * Estimate a single percentile from a completed sketch.
  */
 Datum
 ddsketch_percentiles(PG_FUNCTION_ARGS)
@@ -1464,8 +1463,7 @@ ddsketch_percentiles(PG_FUNCTION_ARGS)
 }
 
 /*
- * Compute percentile from a ddsketch. Final function for ddsketch aggregate
- * with a single percentile.
+ * Estimate the relative rank of a single value in a completed sketch.
  */
 Datum
 ddsketch_percentiles_of(PG_FUNCTION_ARGS)
@@ -1505,8 +1503,7 @@ ddsketch_sketch(PG_FUNCTION_ARGS)
 }
 
 /*
- * Compute percentiles from a ddsketch. Final function for ddsketch aggregate
- * with an array of percentiles.
+ * Estimate an array of percentiles from a completed sketch.
  */
 Datum
 ddsketch_array_percentiles(PG_FUNCTION_ARGS)
@@ -1541,8 +1538,7 @@ ddsketch_array_percentiles(PG_FUNCTION_ARGS)
 }
 
 /*
- * Compute percentiles from a ddsketch. Final function for ddsketch aggregate
- * with an array of values.
+ * Estimate the relative ranks of an array of values in a completed sketch.
  */
 Datum
 ddsketch_array_percentiles_of(PG_FUNCTION_ARGS)
